@@ -10,15 +10,16 @@ App web para a Carol e o Gustavo lançarem entradas e gastos ao longo do dia, pe
 
 | Aba | Para quê |
 |---|---|
-| **Lançar** | No topo, o **último lançamento de cada um** ("Carol gastou R$ 45,90 no Nubank Carol · há 2 h"). Abaixo, o lançamento rápido: valor, descrição, categoria, forma (cartão, débito/conta, Pix, dinheiro), qual cartão, parcelas e quem gastou. |
-| **Painel** | Resumo do mês com comparação com o mês anterior, gasto por cartão (e de quem em cada cartão), quem gastou, categorias, maiores gastos, últimos 6 meses, holerites detalhados e **impostos descontados mês a mês no ano**. |
+| **Lançar** | No topo, o **último lançamento de cada um** ("Carol gastou R$ 45,90 no Nubank Carol · há 2 h"). Abaixo, o lançamento rápido e o botão **▦ Lançar em tabela** (várias linhas de uma vez, inclusive coladas do Excel/Google Sheets): valor, descrição, categoria, forma (cartão, débito/conta, Pix, dinheiro), qual cartão, parcelas e quem gastou. |
+| **Painel** | **Sinaleiro dos cartões** (baixo / controlado / em excesso, comparando com a renda média dos últimos 3 holerites), resumo do mês com comparação com o mês anterior, gasto por cartão (e de quem em cada cartão), quem gastou, categorias, maiores gastos, últimos 6 meses, holerites detalhados e **impostos descontados mês a mês no ano**. |
+| **Conta** | **Saldo em conta** acumulado mês a mês (com botão para ajustar ao saldo real do banco), **pagamentos de fatura**, **investimentos** (aportes, resgates e atualização do saldo com rendimentos) e o extrato da conta com saldo depois de cada movimento. |
 | **Mês** | Todos os lançamentos por dia, com filtros por pessoa e por cartão, botão para lançar as contas fixas, copiar CSV. |
 | **Importar** | **Holerite**: lê todas as linhas (salário, comissões, INSS, IRRF, plano de saúde, vale…), classifica, confere com o líquido e salva; o líquido pode entrar como entrada da conta. **Fatura**: Excel (inclusive o do C6 com senha), CSV, OFX ou PDF, cruzado com o que foi lançado — e com proteção contra duplicidade. |
 | **Ajustes** | Contas fixas da conta conjunta, cartões e categorias. |
 
 O login é só um **código**: cada um tem o seu, e o app já sabe quem entrou e quem lançou o quê.
 
-**Já rodou a versão anterior do `supabase.sql`?** Rode o arquivo novo por cima. Ele só acrescenta o que falta (tabela de holerites e colunas novas) e não apaga nada.
+**Já rodou uma versão anterior do `supabase.sql`?** Rode o arquivo novo por cima. Ele só acrescenta o que falta (tabelas e colunas novas) e não apaga nada.
 
 ---
 
@@ -64,6 +65,7 @@ Abra o link no celular → **Compartilhar → Adicionar à Tela de Início** (iP
 
 ## Como usar no dia a dia
 - **Gastou?** Abra o app, digite o valor, toque na categoria, escolha o cartão e toque em *Lançar*. Leva uns 10 segundos. O outro vê na tela inicial que você lançou.
+- **Muitos lançamentos de uma vez:** toque em **▦ Lançar em tabela**. Cada linha tem tipo, data, descrição, valor, categoria, forma, cartão, parcelas e quem. Dá para copiar várias linhas de uma planilha e colar com Ctrl+V na primeira célula (as colunas seguem a ordem da tabela, e o cabeçalho colado junto é ignorado). Ao lançar, o app avisa em amarelo as linhas com o **mesmo valor no mesmo dia** de algo já lançado. No computador é mais confortável; no celular, a tabela rola para o lado.
 - **Compra dos dois** (mercado, jantar): escolha "Casal" em *Quem gastou*.
 - **Início do mês:** na aba *Mês*, toque em **Lançar agora** nas contas fixas. Se a luz veio diferente, toque no lançamento e ajuste o valor.
 - **Holerite:** em *Importar → Holerite*, envie o PDF. Confira as linhas: se o app mostrar **✓ Confere com o líquido do PDF**, é só salvar. Se não conferir, corrija o tipo (provento/desconto) ou o valor da linha indicada. Os descontos (INSS, IRRF, plano de saúde…) **não** viram saídas da conta, porque já saíram antes do salário cair. Eles aparecem no *Painel*, e o líquido entra como entrada.
@@ -75,8 +77,22 @@ Abra o link no celular → **Compartilhar → Adicionar à Tela de Início** (iP
 
 **Dica de nome de cartão:** coloque o nome do dono (ex.: "Nubank Carol"). O que for lançado a partir da fatura já vai para a pessoa certa.
 
+## Saldo em conta x sobra do mês
+O topo mostra dois números diferentes, de propósito:
+- **Saldo em conta**: o dinheiro de verdade na conta conjunta. Passa de um mês para o outro. Começa no último **ajuste** (o saldo que vocês informam olhando o app do banco). Depois soma as entradas e desconta o que sai da conta: débito, Pix, dinheiro, **pagamentos de fatura** e aportes. A compra no cartão só sai da conta quando a fatura é paga. Por isso, registre o pagamento (aba Conta, ou o botão no fim da conferência da fatura).
+- **Sobra do mês**: entradas − gastos do mês, contando o cartão no dia da compra. Mostra se o padrão de gastos do mês cabe na renda.
+- Se o saldo do app ficar diferente do banco (gasto esquecido, tarifa, rendimento), use **Ajustar saldo**. O app guarda a diferença no extrato.
+
+## Sinaleiro dos cartões
+- Renda de referência = média do **líquido** dos últimos 3 holerites mensais de cada um (13º e férias ficam de fora), somando os dois.
+- Gasto = compras no crédito do mês. No mês atual, a partir do dia 7, o app também mostra a projeção "no ritmo atual".
+- 🟢 **Baixo** até 20% da renda · 🟡 **Controlado** até 35% · 🔴 **Em excesso** acima disso. Os limites podem ser mudados em Ajustes.
+- Também aparece por pessoa, comparando os cartões de cada um com a renda dele(a). Gastos marcados como "Casal" entram só no total.
+
 ## Como as contas são feitas
-- **Sobra na conta** = entradas − saídas do mês (o gasto conta no mês da compra; parcelas, uma por mês).
+- **Sobra do mês** = entradas − saídas do mês (o gasto conta no mês da compra; parcelas, uma por mês).
+- **Saldo em conta** = último ajuste + entradas − débito/Pix/dinheiro − faturas pagas − aportes + resgates.
+- **Investido** = último saldo atualizado + aportes − resgates.
 - **Nos cartões** = soma das saídas no crédito do mês, por cartão.
 - **Holerite:** proventos − descontos = líquido. O app confere com o líquido impresso no PDF.
 - **Impostos no ano** = soma das linhas do grupo *Imposto* (INSS, IRRF) de todos os holerites do ano, por competência.

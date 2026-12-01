@@ -358,6 +358,72 @@
     return { res, sobra, estornos };
   }
 
-  const api = { parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
+
+  // ---------- SALDO EM CONTA E INVESTIMENTOS ----------
+  // lancs: lançamentos que mexem na conta (entradas; saídas no débito/Pix/dinheiro)
+  // movs: tabela contas_mov. Devolve a linha do tempo com o saldo depois de cada evento.
+  function linhaDoTempo(lancs, movs) {
+    const ev = [];
+    for (const l of lancs) {
+      if (l.tipo === 'saida' && l.forma === 'credito') continue;
+      ev.push({ data: l.data, ts: l.criado_em || '', conta: 'corrente', delta: l.tipo === 'entrada' ? +l.valor : -l.valor, desc: l.descricao, origem: 'lanc', ref: l });
+    }
+    for (const m of movs) {
+      const v = Number(m.valor) || 0, base = { data: m.data, ts: m.criado_em || '', origem: 'mov', ref: m };
+      if (m.tipo === 'ajuste') ev.push({ ...base, conta: m.conta, set: v, desc: 'Ajuste de saldo' });
+      else if (m.tipo === 'pagamento_fatura') ev.push({ ...base, conta: 'corrente', delta: -v, desc: 'Pagamento de fatura' + (m.cartao ? ' — ' + m.cartao : '') });
+      else if (m.tipo === 'aporte') { ev.push({ ...base, conta: 'investimento', delta: +v, desc: 'Aporte' + (m.descricao ? ' — ' + m.descricao : '') }); if (m.da_conta !== false) ev.push({ ...base, conta: 'corrente', delta: -v, desc: 'Aporte em investimento' + (m.descricao ? ' — ' + m.descricao : '') }); }
+      else if (m.tipo === 'resgate') { ev.push({ ...base, conta: 'investimento', delta: -v, desc: 'Resgate' + (m.descricao ? ' — ' + m.descricao : '') }); if (m.da_conta !== false) ev.push({ ...base, conta: 'corrente', delta: +v, desc: 'Resgate de investimento' + (m.descricao ? ' — ' + m.descricao : '') }); }
+    }
+    ev.sort((a, b) => a.data.localeCompare(b.data) || String(a.ts).localeCompare(String(b.ts)));
+    const saldo = { corrente: 0, investimento: 0 };
+    for (const e of ev) {
+      const antes = saldo[e.conta];
+      if (e.set != null) { saldo[e.conta] = e.set; e.delta = Math.round((e.set - antes) * 100) / 100; }
+      else saldo[e.conta] = Math.round((antes + e.delta) * 100) / 100;
+      e.saldo = saldo[e.conta];
+    }
+    return ev;
+  }
+  // saldo de uma conta ao final do dia `ate` (YYYY-MM-DD)
+  function saldoEm(ev, conta, ate) {
+    let s = 0, ultimoAjuste = null;
+    for (const e of ev) { if (e.conta !== conta || e.data > ate) continue; s = e.saldo; if (e.set != null) ultimoAjuste = e; }
+    return { saldo: s, ultimoAjuste };
+  }
+
+  // ---------- SINALEIRO DOS CARTÕES ----------
+  // renda média líquida = média dos últimos 3 holerites "Mensal" de cada pessoa (até a competência do mês)
+  function calcSinal(rows, hols, pessoas, mes, hoje, lim) {
+    const baixo = Number(lim?.baixo) || 20, excesso = Number(lim?.excesso) || 35;
+    const minComp = (() => { const [y, m] = mes.split('-').map(Number); const d = new Date(y, m - 1 - 6, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); })();
+    const rendaDe = id => {
+      let hs = hols.filter(h => h.pessoa === id && h.competencia <= mes && h.competencia >= minComp);
+      const mensais = hs.filter(h => (h.tipo || 'Mensal') === 'Mensal');
+      if (mensais.length) hs = mensais;
+      const porComp = {}; hs.forEach(h => { porComp[h.competencia] = (porComp[h.competencia] || 0) + Number(h.liquido || 0); });
+      const comps = Object.keys(porComp).sort().reverse().slice(0, 3);
+      return { renda: comps.length ? comps.reduce((s, c) => s + porComp[c], 0) / comps.length : 0, comps };
+    };
+    const estado = pct => pct == null ? null : pct <= baixo ? 'baixo' : pct <= excesso ? 'controlado' : 'excesso';
+    const cred = rows.filter(r => r.tipo === 'saida' && r.forma === 'credito');
+    const atual = mes === hoje.slice(0, 7);
+    const [y, m] = mes.split('-').map(Number), diasMes = new Date(y, m, 0).getDate(), dia = Number(hoje.slice(8, 10));
+    const projetar = rs => {
+      const total = rs.reduce((s, r) => s + Number(r.valor), 0);
+      if (!atual || dia < 7) return total; // começo de mês: projeção não é confiável
+      const ate = rs.filter(r => r.data <= hoje && !r.parcela).reduce((s, r) => s + Number(r.valor), 0);
+      const fixos = total - ate; // parcelas e lançamentos com data futura já conhecidos
+      return Math.round((ate / Math.max(1, dia) * diasMes + fixos) * 100) / 100;
+    };
+    const um = (rs, renda) => { const gasto = rs.reduce((s, r) => s + Number(r.valor), 0), proj = projetar(rs);
+      const pct = renda > 0 ? gasto / renda * 100 : null, pctProj = renda > 0 ? proj / renda * 100 : null;
+      return { gasto, proj, pct, pctProj, estado: estado(atual ? pctProj : pct) }; };
+    const porPessoa = pessoas.map(p => { const r = rendaDe(p.id); return { id: p.id, nome: p.nome, renda: r.renda, comps: r.comps, ...um(cred.filter(x => x.quem === p.id), r.renda) }; });
+    const renda = porPessoa.reduce((s, p) => s + p.renda, 0);
+    return { atual, projetando: atual && dia >= 7, baixo, excesso, renda, semRenda: renda <= 0, ...um(cred, renda), porPessoa };
+  }
+
+  const api = { linhaDoTempo, saldoEm, calcSinal, parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
   if (typeof module !== 'undefined') module.exports = api; else root.Parsers = api;
 })(this);

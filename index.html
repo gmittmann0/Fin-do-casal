@@ -9,7 +9,7 @@
 <title>Contas do casal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -35,8 +35,11 @@
     <div class="mnav"><button class="ic" id="prev" aria-label="Mês anterior">‹</button><span id="mlabel"></span><button class="ic" id="next" aria-label="Próximo mês">›</button></div>
   </div>
   <div class="hero">
-    <div class="lab" id="heroLab">Sobra na conta no mês</div>
-    <div class="big" id="saldo">R$ 0,00</div>
+    <div class="hero2">
+      <a href="#conta" class="hk main"><span class="lab" id="contaLab">Saldo em conta hoje</span><b id="saldoConta">—</b><small id="contaSub"></small></a>
+      <a href="#painel" class="hk"><span class="lab" id="heroLab">Sobra do mês</span><b id="saldo">—</b><small>entradas − saídas do mês</small></a>
+      <a href="#conta" class="hk"><span class="lab">Investido</span><b id="saldoInv">—</b><small id="invSub"></small></a>
+    </div>
     <div class="bar" id="bar"><i id="barFill"></i></div>
     <div class="trio">
       <div><span>Entradas</span><b id="tIn">—</b></div>
@@ -48,13 +51,26 @@
 </header>
 
 <nav id="tabs">
-  <button data-v="lancar">Lançar</button><button data-v="painel">Painel</button><button data-v="mes">Mês</button><button data-v="importar">Importar</button><button data-v="ajustes">Ajustes</button>
+  <button data-v="lancar">Lançar</button><button data-v="painel">Painel</button><button data-v="conta">Conta</button><button data-v="mes">Mês</button><button data-v="importar">Importar</button><button data-v="ajustes">Ajustes</button>
 </nav>
 
 <main class="band">
   <!-- LANÇAR -->
   <section class="view" id="v-lancar">
+    <a href="#painel" class="sinal" id="sinal"></a>
     <div class="activity" id="activity" aria-live="polite"></div>
+    <div class="modes"><button type="button" class="ghost" id="bulkOpen">▦ Lançar em tabela</button></div>
+    <div id="bulkBox" hidden>
+      <div class="row"><h2 style="margin:0">Lançar em tabela</h2><button type="button" class="link" id="bulkClose">← voltar ao lançamento rápido</button></div>
+      <p class="muted">Preencha várias linhas de uma vez. Dá para <b>colar direto do Excel/Google Sheets</b>: clique numa célula e cole (Ctrl+V); as colunas seguem a ordem da tabela. Linhas em branco são ignoradas.</p>
+      <div class="bulkwrap"><table class="bulk" id="bulkTbl"></table></div>
+      <div class="bulkbar">
+        <button type="button" class="ghost" id="bulkAdd">+ 5 linhas</button>
+        <button type="button" class="link" id="bulkClear">limpar tabela</button>
+        <span id="bulkSum" class="bsum"></span>
+      </div>
+      <button type="button" class="primary" id="bulkGo">Lançar</button>
+    </div>
     <form id="f" autocomplete="off">
       <div class="seg" id="fTipo"><button type="button" data-t="saida" class="on">Saída</button><button type="button" data-t="entrada">Entrada</button></div>
       <label class="valor"><span>R$</span><input id="fValor" inputmode="decimal" placeholder="0,00" aria-label="Valor" required></label>
@@ -82,6 +98,7 @@
     <h2 id="dTit">Resumo do mês</h2>
     <div class="kpis" id="kpis"></div>
     <div class="dgrid">
+      <div class="panel wide"><h3>Sinaleiro dos cartões</h3><div id="dSinal"></div></div>
       <div class="panel wide"><h3>Gasto por cartão</h3><div class="brk" id="dCards"></div></div>
       <div class="panel"><h3>Quem gastou</h3><div class="brk" id="dQuem"></div></div>
       <div class="panel"><h3>Por forma de pagamento</h3><div class="brk" id="dForma"></div></div>
@@ -91,6 +108,46 @@
       <div class="panel wide"><h3 id="hTit">Holerites do mês</h3><div id="dHol"></div></div>
       <div class="panel wide"><h3 id="impTit">Impostos pagos no ano</h3><div class="cols12" id="dImp"></div><p class="muted" id="dImpTot"></p></div>
     </div>
+  </section>
+
+  <!-- CONTA -->
+  <section class="view" id="v-conta">
+    <div class="cols">
+      <div>
+        <h2>Conta conjunta</h2>
+        <div class="saldobox"><span id="cLab">Saldo hoje</span><b id="cSaldo">—</b><small id="cInfo"></small></div>
+        <form id="ajCF" class="card">
+          <h3>Ajustar saldo</h3>
+          <p class="muted">Digite o saldo que aparece agora no app do banco. O app passa a contar a partir dele, e a diferença fica registrada como ajuste.</p>
+          <input id="ajCValor" inputmode="decimal" placeholder="Saldo real da conta hoje" aria-label="Saldo real da conta" required>
+          <button class="primary">Ajustar saldo da conta</button>
+        </form>
+        <form id="pgF" class="card">
+          <h3>Pagamento de fatura</h3>
+          <p class="muted">Compras no cartão entram no resumo do mês no dia da compra; da conta, o dinheiro só sai quando a fatura é paga.</p>
+          <div class="g2"><select id="pgCartao" aria-label="Cartão"></select><input id="pgValor" inputmode="decimal" placeholder="Valor pago" aria-label="Valor pago" required></div>
+          <label class="sm">Data do pagamento<input type="date" id="pgData"></label>
+          <button class="ghost">Registrar pagamento</button>
+        </form>
+      </div>
+      <div>
+        <h2>Investimentos</h2>
+        <div class="saldobox"><span id="iLab">Saldo investido</span><b id="iSaldo">—</b><small id="iInfo"></small></div>
+        <form id="invF" class="card">
+          <div class="seg" id="invTipo"><button type="button" data-i="aporte" class="on">Aporte</button><button type="button" data-i="resgate">Resgate</button><button type="button" data-i="ajuste">Atualizar saldo</button></div>
+          <p class="muted" id="invHelp"></p>
+          <input id="invValor" inputmode="decimal" placeholder="Valor" aria-label="Valor" required>
+          <div class="g2"><input id="invDesc" placeholder="Onde? (ex.: CDB Safra)" aria-label="Descrição"><input type="date" id="invData" aria-label="Data"></div>
+          <label class="sm chk" id="invContaRow"><input type="checkbox" id="invConta" checked> <span id="invContaLab">Saiu da conta conjunta</span></label>
+          <button class="primary" id="invGo">Registrar aporte</button>
+        </form>
+      </div>
+    </div>
+    <h3 id="extTit">Extrato da conta</h3>
+    <p class="muted">Entradas, saídas no débito/Pix/dinheiro, pagamentos de fatura, aportes, resgates e ajustes, com o saldo depois de cada um.</p>
+    <ul class="lst ext narrow" id="extrato"></ul>
+    <h3>Movimentações de investimento</h3>
+    <ul class="lst ext narrow" id="invList"></ul>
   </section>
 
   <!-- MÊS -->
@@ -156,6 +213,9 @@
           <label class="sm">Cartões de crédito (vírgula entre eles; coloque o nome do dono, ex.: Nubank Carol)<input id="cCartoes"></label>
           <label class="sm">Categorias de saída<textarea id="cCatS"></textarea></label>
           <label class="sm">Categorias de entrada<input id="cCatE"></label>
+          <h3>Sinaleiro dos cartões</h3>
+          <p class="muted">Compara o gasto nos cartões do mês com a renda líquida média dos últimos 3 holerites.</p>
+          <div class="g2"><label class="sm">Baixo até (% da renda)<input id="cBaixo" type="number" min="1" max="100" step="1"></label><label class="sm">Excesso acima de (% da renda)<input id="cExcesso" type="number" min="1" max="200" step="1"></label></div>
           <button class="primary">Salvar ajustes</button>
         </form>
       </div>
@@ -181,13 +241,13 @@ setTimeout(function () {
   }
 }, 8000);
 </script>
-<script src="config.js?v=3"></script>
+<script src="config.js?v=5"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="officecrypto.js?v=3"></script>
-<script src="parsers.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="officecrypto.js?v=5"></script>
+<script src="parsers.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
