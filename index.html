@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Contas">
+<title>Contas do casal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ LOGIN ============ -->
+<section id="login" class="login" hidden>
+  <div class="loginbox">
+    <h1 class="logo">Contas<br>do casal</h1>
+    <form id="loginF">
+      <label for="code" class="lab">Seu código</label>
+      <input id="code" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••••" required minlength="6">
+      <button class="primary" id="loginBtn">Entrar</button>
+      <p class="status" id="loginMsg"></p>
+    </form>
+    <p class="muted">Cada um tem o seu código. O app reconhece quem entrou e já lança tudo no nome certo.</p>
+  </div>
+</section>
+
+<!-- ============ APP ============ -->
+<div id="app" hidden>
+<header class="band top">
+  <div class="row">
+    <div class="who"><b id="whoName"></b> <button class="link" id="logout">sair</button></div>
+    <div class="mnav"><button class="ic" id="prev" aria-label="Mês anterior">‹</button><span id="mlabel"></span><button class="ic" id="next" aria-label="Próximo mês">›</button></div>
+  </div>
+  <div class="hero">
+    <div class="lab" id="heroLab">Sobra do casal no mês</div>
+    <div class="big" id="saldo">R$ 0,00</div>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+    <div class="trio">
+      <div><span>Entradas</span><b id="tIn">—</b></div>
+      <div><span>Saídas</span><b id="tOut">—</b></div>
+      <div><span id="tMeLab">Seu gasto</span><b id="tMe">—</b></div>
+    </div>
+  </div>
+  <p class="status" id="status"></p>
+</header>
+
+<nav id="tabs">
+  <button data-v="lancar">Lançar</button><button data-v="mes">Mês</button><button data-v="casal">Casal</button><button data-v="importar">Importar</button><button data-v="ajustes">Ajustes</button>
+</nav>
+
+<main class="band">
+  <!-- LANÇAR -->
+  <section class="view" id="v-lancar">
+    <form id="f" autocomplete="off">
+      <div class="seg" id="fTipo"><button type="button" data-t="saida" class="on">Saída</button><button type="button" data-t="entrada">Entrada</button></div>
+      <label class="valor"><span>R$</span><input id="fValor" inputmode="decimal" placeholder="0,00" aria-label="Valor" required></label>
+      <input id="fDesc" placeholder="O que foi? Ex.: mercado, Uber, farmácia" aria-label="Descrição">
+      <div class="chips" id="fCat" aria-label="Categoria"></div>
+      <div><span class="lab" id="respLab">De quem é esse gasto</span><div class="seg" id="fResp"></div></div>
+      <div id="pagRow" class="stackf">
+        <div class="seg" id="fForma"><button type="button" data-f="credito">Crédito</button><button type="button" data-f="debito">Débito</button><button type="button" data-f="pix">Pix</button><button type="button" data-f="dinheiro">Dinheiro</button></div>
+        <div class="g2" id="cardRow"><select id="fCartao" aria-label="Cartão"></select><select id="fParc" aria-label="Parcelas"></select></div>
+      </div>
+      <div class="g2">
+        <label class="sm">Quem pagou<select id="fPagou"></select></label>
+        <label class="sm">Data<input type="date" id="fData"></label>
+      </div>
+      <button class="primary" id="fSave">Lançar</button>
+      <button type="button" class="ghost" id="fCancel" hidden>Cancelar edição</button>
+    </form>
+    <div class="card narrow">
+      <h3>Últimos lançamentos</h3>
+      <ul class="lst" id="recent"></ul>
+    </div>
+  </section>
+
+  <!-- MÊS -->
+  <section class="view" id="v-mes">
+    <div id="fixasBox"></div>
+    <div class="cols">
+      <div>
+        <h2>Tudo do mês</h2>
+        <div class="filters">
+          <select id="flResp" aria-label="Filtrar por pessoa"></select>
+          <select id="flForma" aria-label="Filtrar por forma"></select>
+          <button class="ghost" id="csv">Copiar CSV</button>
+        </div>
+        <div id="list"></div>
+        <textarea id="csvOut" hidden readonly aria-label="CSV"></textarea>
+      </div>
+      <div>
+        <h3>Por categoria</h3><div class="brk" id="bCat"></div>
+        <h3>Por forma de pagamento</h3><div class="brk" id="bForma"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CASAL -->
+  <section class="view" id="v-casal">
+    <h2 id="acertoTit">Acerto do mês</h2>
+    <p class="muted" id="acertoSub"></p>
+    <div class="scroll"><table class="tbl" id="pessoasTbl"></table></div>
+    <p class="muted" id="divInfo"></p>
+    <h3>Gastos do casal por categoria</h3><div class="brk narrow" id="bCasal"></div>
+  </section>
+
+  <!-- IMPORTAR -->
+  <section class="view" id="v-importar">
+    <div class="cols">
+      <div>
+        <h2>Holerite</h2>
+        <p class="muted">Envie o PDF da folha. O app procura o valor líquido e a competência; você confere e lança como entrada.</p>
+        <div class="stackf">
+          <label class="drop"><input type="file" id="hFile" accept="application/pdf">Escolher PDF do holerite</label>
+          <input type="password" id="hPass" placeholder="Senha do PDF, se tiver" aria-label="Senha do PDF do holerite">
+        </div>
+        <div id="hOut"></div>
+      </div>
+      <div>
+        <h2>Fatura do cartão</h2>
+        <p class="muted">PDF, CSV ou OFX (o CSV/OFX do app do banco é o mais preciso). Você confere as linhas e o app cruza com o que foi lançado.</p>
+        <div class="stackf">
+          <div class="g2"><select id="fatCartao" aria-label="Cartão"></select><label class="sm">Vencimento<input type="month" id="fatVenc"></label></div>
+          <label class="drop"><input type="file" id="fatFile" accept=".pdf,.csv,.ofx,.txt,application/pdf,text/csv">Escolher arquivo da fatura</label>
+          <input type="password" id="fatPass" placeholder="Senha do PDF, se tiver" aria-label="Senha do PDF da fatura">
+          <details><summary>Ou colar o texto da fatura</summary><textarea id="fatPaste" placeholder="Cole aqui as linhas: 12/11 PADARIA X 23,90"></textarea><button type="button" class="ghost" id="fatPasteGo">Ler texto colado</button></details>
+        </div>
+        <div id="fatOut"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- AJUSTES -->
+  <section class="view" id="v-ajustes">
+    <div class="cols">
+      <div>
+        <h2>Contas fixas</h2>
+        <p class="muted">Aluguel, luz, internet… Uma vez por mês, na aba Mês, um toque lança todas. Se o valor variar (luz), edite depois.</p>
+        <ul class="lst" id="fixasList"></ul>
+        <form id="fixaF" class="card">
+          <h3>Nova conta fixa</h3>
+          <input id="fxDesc" placeholder="Descrição (ex.: Aluguel)" required>
+          <div class="g2"><input id="fxValor" inputmode="decimal" placeholder="Valor" required><input id="fxDia" type="number" min="1" max="31" placeholder="Dia do mês" required></div>
+          <div class="g2"><select id="fxCat" aria-label="Categoria"></select><select id="fxResp" aria-label="De quem"></select></div>
+          <div class="g2"><select id="fxPagou" aria-label="Quem paga"></select><select id="fxForma" aria-label="Forma"><option value="pix">Pix</option><option value="debito">Débito</option><option value="credito">Crédito</option><option value="dinheiro">Dinheiro</option></select></div>
+          <select id="fxCartao" aria-label="Cartão" hidden></select>
+          <button class="ghost">Adicionar conta fixa</button>
+        </form>
+      </div>
+      <div>
+        <h2>Divisão e listas</h2>
+        <form id="cfgF" class="stackf">
+          <label class="sm">Como dividir os gastos do casal
+            <select id="cDiv"><option value="igual">Meio a meio</option><option value="proporcional">Proporcional à renda do mês</option><option value="personalizado">Percentual fixo</option></select></label>
+          <label class="sm" id="cPctRow">Parte da <span id="cPctNome"></span> (%)<input id="cPct" type="number" min="0" max="100" step="1"></label>
+          <label class="sm">Cartões de crédito (vírgula entre eles)<input id="cCartoes"></label>
+          <label class="sm">Categorias de saída<textarea id="cCatS"></textarea></label>
+          <label class="sm">Categorias de entrada<input id="cCatE"></label>
+          <button class="primary">Salvar ajustes</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div id="toast" role="status"><span id="toastMsg"></span><button id="toastBtn" hidden>Desfazer</button></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="parsers.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
