@@ -1,0 +1,19 @@
+# O plano gratuito do Supabase pausa o banco depois de ~7 dias sem uso.
+# Este robô do GitHub "cutuca" o banco a cada 3 dias (não lê nenhum dado).
+# Precisa de dois "secrets" no repositório: SUPABASE_URL e SUPABASE_KEY (veja o README).
+name: Manter banco ativo
+on:
+  schedule:
+    - cron: "17 12 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping no Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          curl -sf -X POST "$SUPABASE_URL/rest/v1/rpc/ping" \
+            -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" -d '{}'
