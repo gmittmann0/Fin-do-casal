@@ -113,5 +113,5 @@ O topo mostra dois números diferentes, de propósito:
 
 ## Limitações desta versão
 - O holerite é lido pelas colunas "Vencimentos/Proventos" e "Descontos" do cabeçalho; sem cabeçalho, pelo nome de cada linha. Cada empresa tem um layout. Se algum não for lido direito, dá para corrigir as linhas na tela antes de salvar, e vale mandar o layout para ajustar o leitor.
-- A fatura em PDF é lida por linhas no formato "DD/MM descrição valor".
+- A fatura em PDF é lida de dois jeitos: em **colunas e seções** quando tem cabeçalho "DATA … VALOR EM R$" (caso do **Itaú**: pula os pagamentos e as "próximas faturas", junta números com espaços, pega titular e categoria e confere com o "Total dos lançamentos atuais"); ou por linhas no formato "DD/MM descrição valor" nos demais. No Itaú, algumas descrições podem aparecer com espaços no meio das palavras (vem do próprio PDF); valores e datas não são afetados.
 - PDF escaneado (imagem) não é lido — use o CSV/OFX ou digite.

@@ -433,6 +433,7 @@ async function pdfLines(file, pass) {
     const flush = () => { if (line.length) out.push(line.sort((a, b) => a.x - b.x)); line = []; };
     for (const it of items) { if (ly === null || Math.abs(it.y - ly) > 3) { flush(); ly = it.y; } line.push(it); }
     flush();
+    if (p < pdf.numPages) out.push([{ x: 0, w: 0, s: '\f' }]); // separador de página (para ler colunas por página)
   }
   return out;
 }
@@ -531,12 +532,12 @@ $('holList').onclick = async e => {
 
 /* ---------- Fatura ---------- */
 let fat = null;
-async function lerFatura(text, nomeArq, prontos) {
+async function lerFatura(text, nomeArq, prontos, totalPdf) {
   const out = $('fatOut'), venc = $('fatVenc').value || mes;
   const itens = X.ajustarParcelas(prontos || X.parseFatura(text, nomeArq, venc));
   if (!itens.length) { out.innerHTML = '<p class="card neg">Não encontrei lançamentos nesse arquivo. Tente o CSV ou OFX do app do banco, ou cole o texto.</p>'; return; }
   const card = $('fatCartao').value;
-  fat = { card, itens: itens.map(i => ({ ...i, ok: true, quem: (i.titular && pessoaPorNome(i.titular)) || donoCartao(card), categoria: X.categoriaSugerida(i.descricao, i.categoriaBanco, cfg.catS) })), res: null };
+  fat = { card, totalPdf: totalPdf ?? null, itens: itens.map(i => ({ ...i, ok: true, quem: (i.titular && pessoaPorNome(i.titular)) || donoCartao(card), categoria: X.categoriaSugerida(i.descricao, i.categoriaBanco, cfg.catS) })), res: null };
   renderPrev();
 }
 $('fatFile').onchange = async e => {
@@ -546,7 +547,14 @@ $('fatFile').onchange = async e => {
     const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
     const isXls = /\.(xlsx?|xlsm|ods)$/i.test(file.name);
     if (isXls) return await lerFatura('', file.name, await lerPlanilha(file, $('fatPass').value));
-    let text = isPdf ? linesToText(await pdfLines(file, $('fatPass').value)) : await file.text();
+    let text;
+    if (isPdf) {
+      const lines = await pdfLines(file, $('fatPass').value);
+      // PDFs em colunas (ex.: Itaú): leitura por colunas e seções
+      const r = X.parseFaturaPdf(lines, $('fatVenc').value || mes);
+      if (r && r.itens.length) { if (r.vencimento) $('fatVenc').value = r.vencimento.slice(0, 7); return await lerFatura('', file.name, r.itens, r.totalPdf); }
+      text = linesToText(lines);
+    } else text = await file.text();
     if (!isPdf && /\uFFFD/.test(text)) text = new TextDecoder('iso-8859-1').decode(await file.arrayBuffer());
     await lerFatura(text, file.name);
   } catch (er) { $('fatOut').innerHTML = `<p class="card neg">Não consegui abrir: ${esc(er.message || er)}</p>`; }
@@ -572,6 +580,7 @@ function renderPrev() {
     <p class="muted">Desmarque o que não for compra (pagamento, total, juros que você não quer contar).</p>
     <ul class="lst prev">${fat.itens.map((i, k) => `<li><input type="checkbox" data-k="${k}"${i.ok ? ' checked' : ''} aria-label="Incluir"><div class="d"><b>${esc(i.descricao)}</b><small>${esc(br(i.data))}${i.parcela ? ' · parcela ' + esc(i.parcela) + (i.dataCompra ? ' (compra em ' + esc(br(i.dataCompra)) + ')' : '') : ''} · ${esc(nome(i.quem))} · ${esc(i.categoria)}</small></div><span class="v${i.valor < 0 ? ' ok' : ''}">${esc(brl(i.valor))}</span></li>`).join('')}</ul>
     <p><b>Total marcado: ${esc(brl(tot))}</b></p>
+    ${fat.totalPdf != null ? (Math.abs(tot - fat.totalPdf) < 0.02 ? `<p class="ok"><b>✓ Confere com o total de lançamentos da fatura (${esc(brl(fat.totalPdf))}).</b></p>` : `<p class="status">O total de lançamentos impresso na fatura é ${esc(brl(fat.totalPdf))}, e as linhas marcadas somam ${esc(brl(tot))}. Confira se alguma linha ficou de fora ou sobrando.</p>`) : ''}
     <button class="primary" id="fatGo">Conferir com os lançamentos</button></div>`;
   $('fatOut').querySelectorAll('[data-k]').forEach(c => c.onchange = () => { fat.itens[Number(c.dataset.k)].ok = c.checked; renderPrev(); });
   $('fatGo').onclick = conferir;

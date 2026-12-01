@@ -280,7 +280,7 @@
 
   // Sugere categoria do app a partir da descrição e da categoria do banco
   const REGRAS_CAT = [
-    [/uber|99\s?pay|99app|\bpop\b|cabify|taxi|t[áa]xi|posto|combust|ipiranga|shell|petrobras|parking|estacion|ped[áa]gio|tr[âa]nsito|autom/i, 'Transporte'],
+    [/uber|99\s?pay|99app|\bpop\b|cabify|taxi|t[áa]xi|posto|combust|ipiranga|shell|petrobras|parking|estacion|ped[áa]gio|tr[âa]nsito|autom|transporte/i, 'Transporte'],
     [/ifood|rappi|delivery|ze\s?delivery/i, 'Delivery'],
     [/supermerc|mercado(?!\s*livre|\*mercadolivre)|zaffari|bourbon|bistek|carrefour|atacad|asun|nacional|padaria|mercearia|armaz[ée]m|hortifr/i, 'Mercado'],
     [/restaurante|lanchonete|\bbar\b|pizza|burger|mc\s?donald|cremolatto|caf[ée]|sorvet|come\s?come/i, 'Restaurante'],
@@ -292,9 +292,77 @@
     [/barbearia|sal[ãa]o|est[ée]tica|servi[çc]os\s+pessoais/i, 'Lazer']
   ];
   function categoriaSugerida(descricao, categoriaBanco, cats) {
-    const txt = (descricao || '') + ' ' + (categoriaBanco || '');
+    const txt = (descricao || '') + ' ' + (descricao || '').replace(/\s+/g, '') + ' ' + (categoriaBanco || '');
     for (const [re, c] of REGRAS_CAT) if (re.test(txt) && cats.includes(c)) return c;
     return cats.includes('Outros') ? 'Outros' : cats[cats.length - 1];
+  }
+
+
+  // ---------- FATURA EM PDF COM COLUNAS (ex.: Itaú) ----------
+  // lines: linhas do PDF com posição ({x,w,s}); páginas separadas por uma linha [{s:'\f'}].
+  // Acha as colunas pelo cabeçalho "DATA ... VALOR EM R$", lê cada coluna de cima para baixo
+  // (esquerda e depois direita) e respeita as seções: pula pagamentos e "próximas faturas".
+  const junto = t => String(t).replace(/\s+/g, '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  function parseFaturaPdf(lines, vencYM) {
+    const pages = [[]];
+    for (const l of lines) { if (l.length === 1 && l[0].s === '\f') pages.push([]); else pages[pages.length - 1].push(l); }
+    const textoTodo = lines.map(l => l.map(i => i.s).join(' ')).join('\n');
+    const vm = textoTodo.match(/vencimento[^\d]{0,15}(\d{2})\s*\/\s*(\d{2})\s*\/\s*(\d{4})/i);
+    const vencimento = vm ? `${vm[3]}-${vm[2]}-${vm[1]}` : null;
+    const venc = vencimento ? vencimento.slice(0, 7) : vencYM;
+    let achouCabecalho = false, secao = 'compras', titular = '', esperaNome = false, totalPdf = null;
+    const itens = [];
+    for (const pg of pages) {
+      // colunas: cada item "DATA" com um "VALOR EM R$" à direita na mesma linha
+      const cols = [];
+      for (const l of pg) {
+        l.forEach(it => {
+          if (junto(it.s) !== 'data') return;
+          const val = l.filter(o => o.x > it.x && /^valoremr\$$/.test(junto(o.s))).sort((a, b) => a.x - b.x)[0];
+          if (!val) return;
+          if (!cols.some(c => Math.abs(c.ini - it.x) < 15)) cols.push({ ini: it.x - 8, fim: val.x + (val.w || 40) + 22 });
+        });
+      }
+      if (!cols.length) continue;
+      achouCabecalho = true;
+      cols.sort((a, b) => a.ini - b.ini);
+      cols.forEach((c, k) => { if (cols[k + 1]) c.fim = Math.min(c.fim, cols[k + 1].ini - 2); });
+      for (const c of cols) {
+        let ult = null;
+        for (const l of pg) {
+          const seg = l.filter(it => it.x >= c.ini && it.x < c.fim).sort((a, b) => a.x - b.x);
+          if (!seg.length) continue;
+          const j = junto(seg.map(i => i.s).join(''));
+          // seções
+          if (/pagamentosefetuados/.test(j)) { secao = 'pagamentos'; ult = null; continue; }
+          if (/compraspar?celadas.*proximas|proximasfaturas|demaisfaturas/.test(j)) { secao = 'futuras'; ult = null; continue; }
+          if (/^lancamentos:?(compras|produtos)/.test(j)) { secao = 'compras'; esperaNome = /compras/.test(j); ult = null; continue; }
+          if (/limitesdecredito|encargoscobrados|novotetodejuros/.test(j)) { secao = 'fim'; ult = null; continue; }
+          const tm = j.match(/totaldoslancamentosatuais(-?[\d.]+,\d{2})$/);
+          if (tm) { totalPdf = parseNum(tm[1]); continue; }
+          if (j.startsWith('data') && /valor/.test(j)) continue;
+          const d0 = junto(seg[0].s), vN = junto(seg[seg.length - 1].s);
+          const temData = /^\d{1,2}\/\d{1,2}$/.test(d0), temValor = /^-?[\d.]+,\d{2}$/.test(vN);
+          if (temData && temValor && seg.length >= 3) {
+            esperaNome = false;
+            if (secao !== 'compras') { ult = null; continue; }
+            const descricao = seg.slice(1, -1).map(i => i.s).join(' ').replace(/\s+/g, ' ').trim();
+            const data = normDate(d0, venc), valor = parseNum(vN);
+            if (!data || !isFinite(valor) || valor === 0 || IGNORAR.test(descricao)) { ult = null; continue; }
+            ult = { data, descricao, valor, parcela: parcelaDe(descricao), titular, categoriaBanco: '' };
+            itens.push(ult);
+            continue;
+          }
+          // linha sem data: nome do titular, categoria do banco ou detalhe da compra anterior
+          const txt = seg.map(i => i.s).join(' ');
+          if (esperaNome && !/\d/.test(txt) && /^[A-ZÀ-Ú\s]{5,60}$/.test(txt.trim())) { titular = txt.replace(/\s+/g, ' ').trim(); esperaNome = false; continue; }
+          if (ult && !ult.categoriaBanco && !/^principal|juros|\(/.test(j) && !/\d/.test(j)) ult.categoriaBanco = j;
+          ult = null;
+        }
+      }
+    }
+    if (!achouCabecalho) return null;
+    return { itens, totalPdf, vencimento };
   }
 
   function parseFaturaTexto(text, vencYM) {
@@ -461,6 +529,6 @@
     return { atual: atual || projetou, projetando: projetou, baixo, excesso, renda, semRenda: renda <= 0, ...um(cred, renda), porPessoa };
   }
 
-  const api = { faturaDe, cicloFatura, vencimentoFatura, linhaDoTempo, saldoEm, calcSinal, parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
+  const api = { parseFaturaPdf, faturaDe, cicloFatura, vencimentoFatura, linhaDoTempo, saldoEm, calcSinal, parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
   if (typeof module !== 'undefined') module.exports = api; else root.Parsers = api;
 })(this);
