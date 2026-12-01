@@ -21,17 +21,17 @@
   // ---------- HOLERITE ----------
   const MONEY = /^-?\d{1,3}(?:\.\d{3})*,\d{2}-?$/;
   const REF = /^\d{1,3}(?:[.,:]\d{1,2})?%?$|^\d{1,3}:\d{2}$/;
-  const FIM = /total\s+(de\s+)?(vencimentos|proventos|descontos)|valor\s+l[íi]quido|l[íi]quido\s+a\s+receber|total\s+l[íi]quido|sal[áa]rio\s+contr|base\s+c[áa]lc/i;
+  const FIM = /^totais\b|total\s+(de\s+)?(vencimentos|proventos|descontos)|valor\s+l[íi]quido|l[íi]quido\s+a\s+receber|total\s+l[íi]quido|sal[áa]rio\s+contr|base\s+(de\s+)?c[áa]lc/i;
 
   // classifica uma linha do holerite
   function grupoHolerite(desc, tipo) {
     const d = String(desc).toLowerCase();
     if (tipo === 'desconto') {
       if (/\binss\b|\birrf\b|imposto|\bi\.?r\.?(r\.?f\.?)?(\s|$|\/)|\bir\s/.test(d)) return 'Imposto';
-      if (/sa[uú]de|m[eé]dic|unimed|amil|odonto|dental|hospital|coparticip|bradesco\s*sa|sul\s?am[eé]rica|hapvida|notre/.test(d)) return 'Saúde';
+      if (/empr[eé]st|consign|cr[eé]dito\s+trabalh|\bemp\.\s*cr[eé]d/.test(d)) return 'Empréstimo';
+      if (/sa[uú]de|m[eé]dic|\bmed\b|ass\.?\s*med|unimed|unipoa|amil|odont|dental|hospital|copart|bradesco\s*sa|sul\s?am[eé]rica|hapvida|notre|conexa/.test(d)) return 'Saúde';
       if (/previd|pgbl|vgbl|fundo\s+de\s+pens|funda[çc][ãa]o/.test(d)) return 'Previdência';
-      if (/empr[eé]st|consign/.test(d)) return 'Empréstimo';
-      if (/vale|\bvt\b|\bvr\b|\bva\b|alimenta|refei|transporte|aux[ií]lio|creche|cesta/.test(d)) return 'Benefícios';
+      if (/vale|\bvt\b|\bvr\b|\bva\b|alimenta|refei|restaurante|transporte|aux[ií]lio|creche|cesta/.test(d)) return 'Benefícios';
       if (/adiant/.test(d)) return 'Adiantamento';
       if (/sindic|contrib|assistencial|associa/.test(d)) return 'Sindicato';
       if (/falta|atraso|dsr/.test(d)) return 'Faltas';
@@ -39,6 +39,7 @@
     }
     if (/f[eé]rias|1\/3/.test(d)) return 'Férias';
     if (/13|d[eé]cimo/.test(d)) return '13º';
+    if (/horas?\s+normais|hrs?\s+normais|atestado|sal[aá]rio\s+base|ordenado/.test(d)) return 'Salário';
     if (/hora|h\.\s?e|extra|adic.*noturn|noturno/.test(d)) return 'Horas extras';
     if (/comiss|b[oô]nus|pr[eê]mio|plr|ppr|gratific|participa/.test(d)) return 'Variável';
     if (/sal[aá]rio|ordenado|honor|pr[oó]-?labore|base/.test(d)) return 'Salário';
@@ -56,7 +57,22 @@
         off += p.length;
       }
     }
-    return out.sort((a, b) => a.cx - b.cx);
+    out.sort((a, b) => a.cx - b.cx);
+    // "R$ 57,17" / "-R$ 350,43" / "R$57,17" viram um número só; "-" sozinho é célula vazia
+    const res = [];
+    for (let i = 0; i < out.length; i++) {
+      const t = out[i];
+      const m = t.s.match(/^(-?)R\$(.*)$/i);
+      if (m) {
+        if (m[2]) { res.push({ s: m[1] + m[2], cx: t.cx }); continue; }
+        const nx = out[i + 1];
+        if (nx && /^-?\d/.test(nx.s)) { res.push({ s: (m[1] && !nx.s.startsWith('-') ? '-' : '') + nx.s, cx: (t.cx + nx.cx) / 2 }); i++; continue; }
+        continue;
+      }
+      if (/^[-–—]$/.test(t.s)) continue;
+      res.push(t);
+    }
+    return res;
   }
 
   // lines: [[{x,w,s}, ...], ...] na ordem da página (de cima para baixo)
@@ -69,7 +85,7 @@
     toks.forEach((t, i) => {
       if (hi >= 0) return;
       const v = t.find(k => /^(vencimentos?|proventos?|cr[ée]ditos?)$/i.test(k.s)), d = t.find(k => /^descontos?$/i.test(k.s));
-      if (v && d) { hi = i; col.v = v.cx; col.d = d.cx; const r = t.find(k => /^(ref\.?|refer[êe]ncia|qtd\.?|quant\.?|quantidade)$/i.test(k.s)); if (r) col.r = r.cx; }
+      if (v && d) { hi = i; col.v = v.cx; col.d = d.cx; const r = t.find(k => /^(ref\.?|refer[êe]ncia|qtd\.?|quant\.?|quantidade)$/i.test(k.s)); if (r) col.r = r.cx; const inf = t.find(k => /^(informativ[ao]s?|bases?)$/i.test(k.s)); if (inf) col.i = inf.cx; }
     });
     const itens = [];
     const start = hi >= 0 ? hi + 1 : 0;
@@ -91,9 +107,9 @@
       let valorTok = money[money.length - 1], tipo;
       if (hi >= 0) {
         // escolhe por coluna
-        const near = k => { const ds = [['v', col.v], ['d', col.d], ['r', col.r]].filter(c => c[1] != null).map(([n, x]) => [n, Math.abs(k.cx - x)]).sort((a, b) => a[1] - b[1]); return ds[0][0]; };
+        const near = k => { const ds = [['v', col.v], ['d', col.d], ['r', col.r], ['i', col.i]].filter(c => c[1] != null).map(([n, x]) => [n, Math.abs(k.cx - x)]).sort((a, b) => a[1] - b[1]); return ds[0][0]; };
         const cls = money.map(k => ({ k, c: near(k) }));
-        const val = cls.filter(c => c.c !== 'r');
+        const val = cls.filter(c => c.c === 'v' || c.c === 'd');
         if (!val.length) continue;
         const ref = cls.find(c => c.c === 'r'); if (ref && !referencia) referencia = ref.k.s;
         valorTok = val[val.length - 1].k; tipo = val[val.length - 1].c === 'd' ? 'desconto' : 'provento';
@@ -141,14 +157,19 @@
     let competencia = null;
     const mm = T.toLowerCase().match(/(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s*(?:\/|de|-)?\s*(\d{4})/);
     if (mm) competencia = mm[2] + '-' + pad(MESES.indexOf(mm[1].replace('marco', 'março')) + 1);
-    else { const m2 = T.match(/(?:compet[êe]ncia|refer[êe]ncia|per[íi]odo|m[êe]s)[^\d]{0,20}(\d{2})\/(\d{4})/i); if (m2) competencia = m2[2] + '-' + m2[1]; }
+    else { const m2 = T.match(/(?:compet[êe]ncia|refer[êe]ncia|per[íi]odo|m[êe]s|sal[áa]rio|pagamento)[^\d]{0,20}(\d{2})\/(\d{4})/i) || T.match(/(?<![\d\/])(0[1-9]|1[0-2])\/(20\d{2})(?![\d\/])/); if (m2) competencia = m2[2] + '-' + m2[1]; }
+    const dp = T.match(/data\s+(?:de\s+)?(?:pagamento|cr[ée]dito)[:\s]*(\d{2})\/(\d{2})\/(\d{4})/i);
+    const dataPagamento = dp ? `${dp[3]}-${dp[2]}-${dp[1]}` : null;
+    const cm = T.match(/(?:[Cc]olaborador|[Ff]uncion[áa]rio|[Ee]mpregado|[Nn]ome)\s*:?\s*([A-ZÀ-Ú][A-ZÀ-Ú ]{3,60}?)(?=\s+(?:CPF|CBO|Matr|Cargo|C[óo]d|Fun[çc])|$)/);
+    const colaborador = cm ? cm[1].trim() : null;
     const candidatos = [...new Set((T.match(/\d{1,3}(?:\.\d{3})*,\d{2}/g) || []).map(parseNum))].filter(v => v > 50).sort((a, b) => b - a).slice(0, 8);
-    const empresa = (text.split('\n').map(l => l.trim()).find(l => /ltda|s\.?\/?a\.?\b|eireli|\bme\b|banco|grupo/i.test(l)) || '').replace(/\s+(cnpj|cpf|inscri).*$/i, '').replace(/\s+\d[\d./-]{10,}.*$/, '').slice(0, 60) || null;
-    return { liquido, bruto, descontos, competencia, candidatos, empresa };
+    const empresa = (text.split('\n').map(l => l.trim()).find(l => /^(empresa|empregador|raz[ãa]o)/i.test(l)) || text.split('\n').map(l => l.trim()).find(l => /ltda|s\.?\/?a\.?\b|eireli|\bme\b|grupo/i.test(l) && !/^banco/i.test(l)) || '')
+      .replace(/^(empresa|empregador|raz[ãa]o\s+social)\s*:?\s*/i, '').replace(/\s+(cnpj|cpf|inscri).*$/i, '').replace(/\s+\d[\d./-]{10,}.*$/, '').slice(0, 60) || null;
+    return { liquido, bruto, descontos, competencia, candidatos, empresa, dataPagamento, colaborador };
   }
 
   // ---------- FATURA ----------
-  const IGNORAR = /pagamento\s+(recebido|efetuado|de\s+fatura)|saldo\s+anterior|total\s+(da\s+fatura|a\s+pagar|de\s+compras|geral)|limite|pagamento\s+m[íi]nimo|vencimento|cr[ée]dito\s+rotativo\s+dispon/i;
+  const IGNORAR = /pagamento\s+(recebido|efetuado|de\s+fatura|fatura)|inclus[ãa]o\s+de\s+pagamento|pagto\.?\s+fatura|saldo\s+anterior|total\s+(da\s+fatura|a\s+pagar|de\s+compras|geral)|limite|pagamento\s+m[íi]nimo|vencimento|cr[ée]dito\s+rotativo\s+dispon/i;
 
   function yearFor(month, vencYM) {
     const [vy, vm] = vencYM.split('-').map(Number);
@@ -211,6 +232,71 @@
     return rows.map(r => ({ ...r, parcela: parcelaDe(r.descricao) }));
   }
 
+  // Planilha (xls/xlsx) ou CSV já em linhas/colunas. rows: array de arrays.
+  function parseTabela(rows, vencYM) {
+    const norm = v => String(v ?? '').toLowerCase().trim();
+    let hi = rows.findIndex(r => r && r.some(c => /data|date/.test(norm(c))) && r.some(c => /valor|amount|r\$/.test(norm(c))));
+    if (hi < 0) return [];
+    const head = rows[hi].map(norm), find = re => head.findIndex(h => re.test(h));
+    const iD = find(/data|date/);
+    let iV = head.findIndex(h => /valor.*(r\$|reais)/.test(h)); if (iV < 0) iV = head.findIndex(h => /valor|amount|value/.test(h) && !/us\$|d[óo]lar|usd|cota[çc]/.test(h)); if (iV < 0) iV = head.findIndex(h => /r\$/.test(h) && !/cota[çc]/.test(h));
+    let iT = find(/descri|estabelecimento|hist[óo]rico|lan[çc]amento|title|t[íi]tulo|memo/);
+    const iP = find(/parcela/), iN = find(/nome|titular|portador/), iC = find(/categoria|category/), iF = find(/final/);
+    if (iD < 0 || iV < 0) return [];
+    if (iT < 0) iT = [0, 1, 2, 3].find(i => i !== iD && i !== iV);
+    const out = [];
+    for (const r of rows.slice(hi + 1)) {
+      if (!r || !r.length) continue;
+      let dv = r[iD], data = null;
+      if (dv instanceof Date) data = `${dv.getFullYear()}-${pad(dv.getMonth() + 1)}-${pad(dv.getDate())}`;
+      else if (typeof dv === 'number' && dv > 20000 && dv < 80000) { const d = new Date(Math.round((dv - 25569) * 864e5)); data = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; }
+      else data = normDate(String(dv ?? ''), vencYM);
+      const valor = typeof r[iV] === 'number' ? Math.round(r[iV] * 100) / 100 : parseNum(r[iV]);
+      const descricao = String(r[iT] ?? '').replace(/\s+/g, ' ').trim();
+      if (!data || !isFinite(valor) || valor === 0 || !descricao || IGNORAR.test(descricao)) continue;
+      const pr = iP >= 0 ? String(r[iP] ?? '') : '';
+      out.push({ data, descricao, valor, parcela: parcelaDe(pr) || parcelaDe(descricao),
+        titular: iN >= 0 ? String(r[iN] ?? '').trim() : '', categoriaBanco: iC >= 0 ? String(r[iC] ?? '').trim() : '', final: iF >= 0 ? String(r[iF] ?? '').trim() : '' });
+    }
+    const negs = out.filter(r => r.valor < 0 && !/estorno|cr[ée]dito|devolu/i.test(r.descricao)).length;
+    if (negs > out.length / 2) out.forEach(r => r.valor = -r.valor);
+    return out;
+  }
+
+  // Parcela k/n com a data da compra original: leva para o mês em que a parcela é cobrada
+  // (mesma regra dos lançamentos parcelados do app). Não mexe se o banco já usa a data da cobrança.
+  function ajustarParcelas(itens) {
+    const simples = itens.filter(i => !i.parcela).map(i => i.data).sort();
+    const ref = simples.length ? simples[simples.length - 1] : itens.map(i => i.data).sort().pop();
+    return itens.map(i => {
+      if (!i.parcela) return i;
+      const k = Number(i.parcela.split('/')[0]);
+      if (!(k > 1)) return i;
+      const [y, m, d] = i.data.split('-').map(Number), last = new Date(y, m - 1 + k, 0).getDate();
+      const nd = new Date(y, m - 1 + (k - 1), Math.min(d, last)), nova = `${nd.getFullYear()}-${pad(nd.getMonth() + 1)}-${pad(nd.getDate())}`;
+      return dayDiff(nova, ref) <= 10 ? { ...i, dataCompra: i.data, data: nova } : i;
+    });
+  }
+
+  // Sugere categoria do app a partir da descrição e da categoria do banco
+  const REGRAS_CAT = [
+    [/uber|99\s?pay|99app|\bpop\b|cabify|taxi|t[áa]xi|posto|combust|ipiranga|shell|petrobras|parking|estacion|ped[áa]gio|tr[âa]nsito|autom/i, 'Transporte'],
+    [/ifood|rappi|delivery|ze\s?delivery/i, 'Delivery'],
+    [/supermerc|mercado(?!\s*livre|\*mercadolivre)|zaffari|bourbon|bistek|carrefour|atacad|asun|nacional|padaria|mercearia|armaz[ée]m|hortifr/i, 'Mercado'],
+    [/restaurante|lanchonete|\bbar\b|pizza|burger|mc\s?donald|cremolatto|caf[ée]|sorvet|come\s?come/i, 'Restaurante'],
+    [/farm|panvel|raia|drogas|s[ãa]o\s+jo[ãa]o|m[ée]dic|odont|hospital|cl[íi]nica|laborat|sa[úu]de/i, 'Saúde'],
+    [/netflix|spotify|amazon\s*(ad|prime)|disney|hbo|max\b|youtube|apple\.com|google\s*storage|assinatura|claro|vivo|tim\b|nova\s*\*?nova/i, 'Assinaturas'],
+    [/steam|cinema|ingresso|sympla|eventim|show|teatro|lazer|entretenimento|recreativ|parque/i, 'Lazer'],
+    [/vestu[áa]rio|roupa|renner|riachuelo|c&a|zara|shein|cal[çc]ado|moda|trend|myft/i, 'Roupas'],
+    [/escola|curso|faculdade|udemy|livraria|educa/i, 'Educação'],
+    [/barbearia|sal[ãa]o|est[ée]tica|servi[çc]os\s+pessoais/i, 'Lazer']
+  ];
+  function categoriaSugerida(descricao, categoriaBanco, cats) {
+    const txt = (descricao || '') + ' ' + (categoriaBanco || '');
+    for (const [re, c] of REGRAS_CAT) if (re.test(txt) && cats.includes(c)) return c;
+    return cats.includes('Outros') ? 'Outros' : cats[cats.length - 1];
+  }
+
   function parseFaturaTexto(text, vencYM) {
     const re = /^\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}\s*(?:de\s*)?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*)\.?\s+(.+?)\s+(-?\s?(?:R\$\s?)?-?\d{1,3}(?:\.\d{3})*,\d{2}\s?-?)\s*$/i;
     const out = [];
@@ -234,7 +320,9 @@
 
   // ---------- CRUZAMENTO FATURA x LANÇAMENTOS ----------
   const dayDiff = (a, b) => Math.round((new Date(a + 'T12:00') - new Date(b + 'T12:00')) / 864e5);
-  function matchFatura(itens, cands) {
+  // itens: linhas da fatura; cands: lançamentos do mesmo cartão; outros: qualquer saída no período
+  // (para achar o mesmo gasto lançado no Pix, débito ou em outro cartão — evita duplicar)
+  function matchFatura(itens, cands, outros) {
     cands = cands.filter(c => c.tipo === 'saida');
     const compras = itens.filter(i => i.valor > 0), estornos = itens.filter(i => i.valor < 0);
     const used = new Set();
@@ -257,12 +345,19 @@
         if (best) { used.add(best.id); r.c = best; }
       }
     }
+    // mesmo valor no mesmo dia em qualquer outra forma/cartão → possível duplicado
+    for (const r of res) {
+      if (r.c) continue;
+      const datas = [r.it.data, r.it.dataCompra].filter(Boolean);
+      const d = (outros || []).find(o => o.tipo === 'saida' && !used.has(o.id) && Math.abs(Number(o.valor) - r.it.valor) <= 0.015 && datas.includes(o.data));
+      if (d) { used.add(d.id); r.dup = d; }
+    }
     const ds = compras.map(i => i.data).sort();
     const lo = ds[0], hi = ds[ds.length - 1];
     const sobra = lo ? cands.filter(c => !used.has(c.id) && !c.conferido && dayDiff(c.data, lo) >= -3 && dayDiff(hi, c.data) >= -3) : [];
     return { res, sobra, estornos };
   }
 
-  const api = { parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
+  const api = { parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
   if (typeof module !== 'undefined') module.exports = api; else root.Parsers = api;
 })(this);

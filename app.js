@@ -24,6 +24,9 @@ const DEF = { cartoes: ['Nubank Carol', 'Safra Carol', 'Cartão Gustavo'],
   catE: ['Salário', 'Extra', 'Reembolso', 'Rendimentos'] };
 const PES = (C && C.pessoas) || [];
 const nome = id => id === 'casal' ? 'Casal' : (PES.find(p => p.id === id)?.nome || id || '—');
+// "CAROLINE HERBERTS" -> carol ; "GUSTAVO MITTMANN" -> gustavo
+const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const pessoaPorNome = t => { const ws = semAcento(t).split(/\s+/); return PES.find(p => { const n = semAcento(p.nome); return ws.some(w => w.startsWith(n) || (w.length >= 4 && n.startsWith(w))); })?.id || null; };
 
 let sb = null, me = null, cfg = { ...DEF }, mes = today().slice(0, 7), rows = [], rows6 = [], hols = [], fixas = [], lastBy = {}, started = false;
 let tipo = 'saida', forma = ls.get('forma', 'credito'), cat = '', editId = null, hEdit = null;
@@ -409,7 +412,8 @@ $('hFile').onchange = async e => {
   } catch (er) {
     h = { itens: [], competencia: null, empresa: null, fgts: null, tipo: 'Mensal', liquidoLido: null, erro: er.message || String(er) };
   }
-  hEdit = { itens: h.itens.map(i => ({ ...i })), pessoa: me.id, competencia: h.competencia || mes, tipo: h.tipo || 'Mensal', empresa: h.empresa || '', fgts: h.fgts, liquidoLido: h.liquidoLido ?? h.liquido ?? null, erro: h.erro, data: today(), lancar: true };
+  const pessoaPdf = h.colaborador ? pessoaPorNome(h.colaborador) : null;
+  hEdit = { itens: h.itens.map(i => ({ ...i })), pessoa: pessoaPdf || me.id, competencia: h.competencia || mes, tipo: h.tipo || 'Mensal', empresa: h.empresa || '', fgts: h.fgts, liquidoLido: h.liquidoLido ?? h.liquido ?? null, erro: h.erro, data: h.dataPagamento || today(), lancar: true, colaborador: h.colaborador };
   if (!hEdit.itens.length && !h.erro && h.liquido) hEdit.itens.push({ codigo: '', descricao: 'Líquido (não achei as linhas)', referencia: '', valor: h.liquido, tipo: 'provento', grupo: 'Salário' });
   renderHEdit();
 };
@@ -489,11 +493,12 @@ $('holList').onclick = async e => {
 
 /* ---------- Fatura ---------- */
 let fat = null;
-async function lerFatura(text, nomeArq) {
+async function lerFatura(text, nomeArq, prontos) {
   const out = $('fatOut'), venc = $('fatVenc').value || mes;
-  const itens = X.parseFatura(text, nomeArq, venc);
+  const itens = X.ajustarParcelas(prontos || X.parseFatura(text, nomeArq, venc));
   if (!itens.length) { out.innerHTML = '<p class="card neg">Não encontrei lançamentos nesse arquivo. Tente o CSV ou OFX do app do banco, ou cole o texto.</p>'; return; }
-  fat = { card: $('fatCartao').value, itens: itens.map(i => ({ ...i, ok: true })), res: null };
+  const card = $('fatCartao').value;
+  fat = { card, itens: itens.map(i => ({ ...i, ok: true, quem: (i.titular && pessoaPorNome(i.titular)) || donoCartao(card), categoria: X.categoriaSugerida(i.descricao, i.categoriaBanco, cfg.catS) })), res: null };
   renderPrev();
 }
 $('fatFile').onchange = async e => {
@@ -501,18 +506,33 @@ $('fatFile').onchange = async e => {
   $('fatOut').innerHTML = '<p class="card">Lendo a fatura…</p>';
   try {
     const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+    const isXls = /\.(xlsx?|xlsm|ods)$/i.test(file.name);
+    if (isXls) return await lerFatura('', file.name, await lerPlanilha(file, $('fatPass').value));
     let text = isPdf ? linesToText(await pdfLines(file, $('fatPass').value)) : await file.text();
-    if (!isPdf && /�/.test(text)) text = new TextDecoder('iso-8859-1').decode(await file.arrayBuffer());
+    if (!isPdf && /\uFFFD/.test(text)) text = new TextDecoder('iso-8859-1').decode(await file.arrayBuffer());
     await lerFatura(text, file.name);
   } catch (er) { $('fatOut').innerHTML = `<p class="card neg">Não consegui abrir: ${esc(er.message || er)}</p>`; }
 };
 $('fatPasteGo').onclick = () => lerFatura($('fatPaste').value, 'colado.txt');
+// Excel (com ou sem senha) -> linhas da fatura
+async function lerPlanilha(file, senha) {
+  if (!window.XLSX) throw new Error('o leitor de Excel não carregou');
+  let buf = await file.arrayBuffer();
+  if (window.OfficeCrypto && OfficeCrypto.isEncrypted(buf, XLSX)) {
+    if (!senha) throw new Error('este Excel tem senha — preencha o campo de senha e envie de novo');
+    $('fatOut').innerHTML = '<p class="card">Abrindo o Excel com a senha…</p>';
+    buf = await OfficeCrypto.decrypt(buf, senha, XLSX);
+  }
+  const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+  const venc = $('fatVenc').value || mes;
+  return wb.SheetNames.flatMap(n => X.parseTabela(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }), venc));
+}
 
 function renderPrev() {
   const sel = fat.itens.filter(i => i.ok), tot = sel.reduce((s, i) => s + i.valor, 0);
   $('fatOut').innerHTML = `<div class="card"><h3 style="margin-top:0">${fat.itens.length} linhas encontradas — confira</h3>
     <p class="muted">Desmarque o que não for compra (pagamento, total, juros que você não quer contar).</p>
-    <ul class="lst prev">${fat.itens.map((i, k) => `<li><input type="checkbox" data-k="${k}"${i.ok ? ' checked' : ''} aria-label="Incluir"><div class="d"><b>${esc(i.descricao)}</b><small>${esc(br(i.data))}${i.parcela ? ' · parcela ' + esc(i.parcela) : ''}</small></div><span class="v${i.valor < 0 ? ' ok' : ''}">${esc(brl(i.valor))}</span></li>`).join('')}</ul>
+    <ul class="lst prev">${fat.itens.map((i, k) => `<li><input type="checkbox" data-k="${k}"${i.ok ? ' checked' : ''} aria-label="Incluir"><div class="d"><b>${esc(i.descricao)}</b><small>${esc(br(i.data))}${i.parcela ? ' · parcela ' + esc(i.parcela) + (i.dataCompra ? ' (compra em ' + esc(br(i.dataCompra)) + ')' : '') : ''} · ${esc(nome(i.quem))} · ${esc(i.categoria)}</small></div><span class="v${i.valor < 0 ? ' ok' : ''}">${esc(brl(i.valor))}</span></li>`).join('')}</ul>
     <p><b>Total marcado: ${esc(brl(tot))}</b></p>
     <button class="primary" id="fatGo">Conferir com os lançamentos</button></div>`;
   $('fatOut').querySelectorAll('[data-k]').forEach(c => c.onchange = () => { fat.itens[Number(c.dataset.k)].ok = c.checked; renderPrev(); });
@@ -521,19 +541,24 @@ function renderPrev() {
 async function conferir() {
   const itens = fat.itens.filter(i => i.ok); if (!itens.length) return;
   const ds = itens.map(i => i.data).sort();
-  const { data, error } = await sb.from('lancamentos').select('*').eq('cartao', fat.card).gte('data', addDays(ds[0], -45)).lte('data', addDays(ds[ds.length - 1], 45));
+  const datas = itens.flatMap(i => [i.data, i.dataCompra]).filter(Boolean).sort();
+  const { data, error } = await sb.from('lancamentos').select('*').eq('tipo', 'saida').gte('data', addDays(datas[0], -45)).lte('data', addDays(datas[datas.length - 1], 45));
   if (error) return fail(error, 'buscar os lançamentos');
-  fat.res = X.matchFatura(itens, (data || []).map(r => ({ ...r, valor: Number(r.valor) })));
+  const todos = (data || []).map(r => ({ ...r, valor: Number(r.valor) }));
+  fat.res = X.matchFatura(itens, todos.filter(r => r.cartao === fat.card), todos.filter(r => r.cartao !== fat.card));
   fat.total = itens.reduce((s, i) => s + i.valor, 0);
   renderFat();
 }
 const donoCartao = card => PES.find(p => card.toLowerCase().includes(p.nome.toLowerCase()))?.id || me.id;
 function renderFat() {
   const { card, res: { res, sobra, estornos }, total } = fat;
-  const ok = res.filter(x => x.c), falta = res.filter(x => !x.c), lanc = ok.reduce((s, x) => s + x.c.valor, 0), dif = total - lanc;
+  const ok = res.filter(x => x.c), falta = res.filter(x => !x.c && !x.dup), dups = res.filter(x => !x.c && x.dup), lanc = ok.reduce((s, x) => s + x.c.valor, 0) + res.filter(x => !x.c && (x.ligado || x.novo)).reduce((s, x) => s + x.it.valor, 0) + estornos.reduce((s, x) => s + x.valor, 0), dif = total - lanc;
   const row = (t, m, v, btn) => `<li><div class="d"><b>${t}</b><small>${esc(m)}</small></div><span class="v">${esc(brl(v))}</span>${btn || '<span></span>'}</li>`;
   $('fatOut').innerHTML = `<div class="card">
-    <div class="kv"><div><span>Total da fatura</span><b>${esc(brl(total))}</b></div><div><span>Lançado e batido</span><b>${esc(brl(lanc))}</b></div><div><span>Diferença</span><b class="${Math.abs(dif) > 0.01 ? 'neg' : 'ok'}">${esc(brl(dif))}</b></div></div>
+    <div class="kv"><div><span>Total da fatura</span><b>${esc(brl(total))}</b></div><div><span>Lançado e conferido</span><b>${esc(brl(lanc))}</b></div><div><span>Diferença</span><b class="${Math.abs(dif) > 0.01 ? 'neg' : 'ok'}">${esc(brl(dif))}</b></div></div>
+    ${dups.length ? `<h3>Parece que já foi lançado (${dups.length})</h3><p class="muted">Mesmo valor no mesmo dia, mas lançado em outra forma ou cartão. Para não duplicar, nada disso é lançado sozinho.</p>
+    <ul class="lst">${dups.map((x, i) => row(esc(x.it.descricao), `${br(x.it.data)} · já existe: "${x.dup.descricao}" (${pgLabel(x.dup) || '—'}, ${nome(x.dup.quem)})`, x.it.valor,
+      x.ligado ? '<span class="ok">✓ igual</span>' : x.novo ? '<span class="ok">✓ lançado</span>' : `<span style="display:grid;gap:4px"><button class="ghost" data-same="${i}">É o mesmo</button><button class="link" data-diff="${i}">São diferentes</button></span>`)).join('')}</ul>` : ''}
     <h3>Na fatura e ninguém lançou (${falta.length})</h3>
     ${falta.length ? `<ul class="lst">${falta.map((x, i) => row(esc(x.it.descricao), br(x.it.data) + (x.it.parcela ? ' · parcela ' + x.it.parcela : ''), x.it.valor, x.novo ? '<span class="ok">✓</span>' : `<button class="ghost" data-add="${i}">Lançar</button>`)).join('')}</ul>${falta.some(x => !x.novo) ? `<p><button class="ghost" id="addAll">Lançar todos</button></p>` : ''}` : '<p class="muted ok">Tudo da fatura estava lançado.</p>'}
     <h3>Lançado, mas não está na fatura (${sobra.length})</h3>
@@ -542,15 +567,21 @@ function renderFat() {
     ${ok.length ? `<ul class="lst">${ok.map(x => row('<span class="ok">✓</span> ' + esc(x.c.descricao), 'Na fatura: ' + x.it.descricao, x.it.valor)).join('')}</ul>${ok.some(x => !x.c.conferido) ? `<p><button class="primary" id="markOk">Marcar como conferidos</button></p>` : ''}` : ''}
     ${estornos.length ? `<h3>Estornos e créditos</h3><ul class="lst">${estornos.map(x => row(esc(x.descricao), br(x.data), x.valor)).join('')}</ul>` : ''}
   </div>`;
-  const dono = donoCartao(card);
   const addRows = async xs => {
-    const batch = xs.map(x => ({ tipo: 'saida', valor: x.it.valor, data: x.it.data, descricao: x.it.descricao, categoria: 'Outros', quem: dono, forma: 'credito', cartao: card, parcela: x.it.parcela || null, conferido: true, origem: 'fatura', lancado_por: me.id }));
+    const batch = xs.map(x => ({ tipo: 'saida', valor: x.it.valor, data: x.it.data, descricao: x.it.descricao + (x.it.parcela && !/\d+\/\d+/.test(x.it.descricao) ? ` (${x.it.parcela})` : ''), categoria: x.it.categoria || 'Outros', quem: x.it.quem, forma: 'credito', cartao: card, parcela: x.it.parcela || null, conferido: true, origem: 'fatura', lancado_por: me.id }));
     const { error } = await sb.from('lancamentos').insert(batch);
     if (error) return fail(error, 'lançar');
     xs.forEach(x => x.novo = true); renderFat(); refreshAll();
-    toast(`${xs.length} lançado(s) como "Outros" de ${nome(dono)} — ajuste a categoria na aba Mês.`);
+    toast(`${xs.length} lançado(s) com categoria sugerida — dá para ajustar na aba Mês.`);
   };
   $('fatOut').querySelectorAll('[data-add]').forEach(b => b.onclick = () => { b.disabled = true; addRows([falta[Number(b.dataset.add)]]); });
+  $('fatOut').querySelectorAll('[data-diff]').forEach(b => b.onclick = () => { b.disabled = true; addRows([dups[Number(b.dataset.diff)]]); });
+  $('fatOut').querySelectorAll('[data-same]').forEach(b => b.onclick = async () => {
+    b.disabled = true; const x = dups[Number(b.dataset.same)];
+    const { error } = await sb.from('lancamentos').update({ forma: 'credito', cartao: card, conferido: true, parcela: x.it.parcela || x.dup.parcela || null }).eq('id', x.dup.id);
+    if (error) { b.disabled = false; return fail(error, 'atualizar'); }
+    x.ligado = true; renderFat(); refreshAll(); toast(`"${x.dup.descricao}" passou para o ${card} e ficou conferido.`);
+  });
   const aa = $('addAll'); if (aa) aa.onclick = () => { aa.disabled = true; addRows(falta.filter(x => !x.novo)); };
   const mk = $('markOk'); if (mk) mk.onclick = async () => {
     mk.disabled = true; const ids = ok.filter(x => !x.c.conferido).map(x => x.c.id);

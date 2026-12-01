@@ -13,7 +13,7 @@ App web para a Carol e o Gustavo lançarem entradas e gastos ao longo do dia, pe
 | **Lançar** | No topo, o **último lançamento de cada um** ("Carol gastou R$ 45,90 no Nubank Carol · há 2 h"). Abaixo, o lançamento rápido: valor, descrição, categoria, forma (cartão, débito/conta, Pix, dinheiro), qual cartão, parcelas e quem gastou. |
 | **Painel** | Resumo do mês com comparação com o mês anterior, gasto por cartão (e de quem em cada cartão), quem gastou, categorias, maiores gastos, últimos 6 meses, holerites detalhados e **impostos descontados mês a mês no ano**. |
 | **Mês** | Todos os lançamentos por dia, com filtros por pessoa e por cartão, botão para lançar as contas fixas, copiar CSV. |
-| **Importar** | **Holerite**: lê todas as linhas (salário, comissões, INSS, IRRF, plano de saúde, vale…), classifica, confere com o líquido e salva; o líquido pode entrar como entrada da conta. **Fatura**: PDF, CSV ou OFX cruzado com o que foi lançado. |
+| **Importar** | **Holerite**: lê todas as linhas (salário, comissões, INSS, IRRF, plano de saúde, vale…), classifica, confere com o líquido e salva; o líquido pode entrar como entrada da conta. **Fatura**: Excel (inclusive o do C6 com senha), CSV, OFX ou PDF, cruzado com o que foi lançado — e com proteção contra duplicidade. |
 | **Ajustes** | Contas fixas da conta conjunta, cartões e categorias. |
 
 O login é só um **código**: cada um tem o seu, e o app já sabe quem entrou e quem lançou o quê.
@@ -67,7 +67,8 @@ Abra o link no celular → **Compartilhar → Adicionar à Tela de Início** (iP
 - **Compra dos dois** (mercado, jantar): escolha "Casal" em *Quem gastou*.
 - **Início do mês:** na aba *Mês*, toque em **Lançar agora** nas contas fixas. Se a luz veio diferente, toque no lançamento e ajuste o valor.
 - **Holerite:** em *Importar → Holerite*, envie o PDF. Confira as linhas: se o app mostrar **✓ Confere com o líquido do PDF**, é só salvar. Se não conferir, corrija o tipo (provento/desconto) ou o valor da linha indicada. Os descontos (INSS, IRRF, plano de saúde…) **não** viram saídas da conta, porque já saíram antes do salário cair. Eles aparecem no *Painel*, e o líquido entra como entrada.
-- **Fatura fechou:** em *Importar → Fatura*, escolha o cartão e o mês de vencimento. **O CSV ou OFX baixado do app/site do banco é bem mais preciso que o PDF.** Confira as linhas, toque em *Conferir* e:
+- **Fatura fechou:** em *Importar → Fatura*, escolha o cartão e o mês de vencimento e envie o arquivo. **C6:** mande o Excel que o banco envia e digite a senha dele no campo de senha (a planilha é aberta no próprio celular/PC; a senha não é salva nem enviada). Outros bancos: Excel, CSV ou OFX são mais precisos que o PDF, mas o PDF também funciona. Quando a planilha tem o nome do titular (como no C6, com cartão adicional), cada compra já vai para a pessoa certa, e a categoria é sugerida automaticamente. Parcelas antigas (ex.: 9/12 de uma compra de fevereiro) entram no mês em que são cobradas. Confira as linhas, toque em *Conferir* e:
+  - **Parece que já foi lançado** → existe um gasto com **o mesmo valor no mesmo dia** em outra forma (Pix, débito) ou outro cartão. Nada disso é lançado sozinho: toque em **É o mesmo** (o lançamento existente passa para este cartão e fica conferido) ou **São diferentes** (lança como novo);
   - **Batem** → marque como conferidos (ganham ✓);
   - **Ninguém lançou** → *Lançar* (entram como "Outros" do dono do cartão);
   - **Não está na fatura** → provavelmente cai na próxima, ou o valor foi digitado diferente.
@@ -83,6 +84,7 @@ Abra o link no celular → **Compartilhar → Adicionar à Tela de Início** (iP
 ## Arquivos
 - `index.html` — telas · `style.css` — visual · `app.js` — funcionamento
 - `parsers.js` — leitura de holerite/fatura e cruzamento com os lançamentos
+- `officecrypto.js` — abre planilhas do Excel protegidas por senha (no navegador)
 - `config.js` — **seus dados do Supabase** · `supabase.sql` — estrutura do banco
 - `.github/workflows/manter-banco-ativo.yml` — robô que evita a pausa do banco
 

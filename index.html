@@ -9,7 +9,7 @@
 <title>Contas do casal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 
@@ -122,11 +122,11 @@
       </div>
       <div>
         <h2>Fatura do cartão</h2>
-        <p class="muted">PDF, CSV ou OFX (o CSV/OFX do app do banco é o mais preciso). Você confere as linhas e o app cruza com o que foi lançado.</p>
+        <p class="muted">Excel (como o do C6, mesmo com senha), CSV, OFX ou PDF. Você confere as linhas e o app cruza com o que já foi lançado — inclusive gastos de mesmo valor no mesmo dia lançados no Pix ou em outro cartão, para não duplicar.</p>
         <div class="stackf">
           <div class="g2"><select id="fatCartao" aria-label="Cartão"></select><label class="sm">Vencimento<input type="month" id="fatVenc"></label></div>
-          <label class="drop"><input type="file" id="fatFile" accept=".pdf,.csv,.ofx,.txt,application/pdf,text/csv">Escolher arquivo da fatura</label>
-          <input type="password" id="fatPass" placeholder="Senha do PDF, se tiver" aria-label="Senha do PDF da fatura">
+          <label class="drop"><input type="file" id="fatFile" accept=".pdf,.csv,.ofx,.txt,.xls,.xlsx,application/pdf,text/csv">Escolher arquivo da fatura</label>
+          <input type="password" id="fatPass" placeholder="Senha do arquivo, se tiver (PDF ou Excel)" aria-label="Senha do arquivo da fatura" autocomplete="off">
           <details><summary>Ou colar o texto da fatura</summary><textarea id="fatPaste" placeholder="Cole aqui as linhas: 12/11 PADARIA X 23,90"></textarea><button type="button" class="ghost" id="fatPasteGo">Ler texto colado</button></details>
         </div>
         <div id="fatOut"></div>
@@ -166,11 +166,28 @@
 
 <div id="toast" role="status"><span id="toastMsg"></span><button id="toastBtn" hidden>Desfazer</button></div>
 
-<script src="config.js"></script>
+<script>
+/* Se algo falhar ao carregar, mostra o motivo em vez de uma tela branca */
+window.addEventListener('error', function (e) {
+  var box = document.getElementById('login'), msg = document.getElementById('loginMsg');
+  if (!box || !msg || !document.getElementById('app').hidden) return;
+  box.hidden = false;
+  msg.textContent = 'Erro ao abrir o app (' + (e.message || 'arquivo não carregou') + '). Recarregue com Ctrl+Shift+R ou abra numa aba anônima. Se continuar, confira se todos os arquivos foram atualizados no GitHub.';
+}, true);
+setTimeout(function () {
+  if (document.getElementById('login').hidden && document.getElementById('app').hidden) {
+    document.getElementById('login').hidden = false;
+    document.getElementById('loginMsg').textContent = 'O app não terminou de carregar. Recarregue a página (Ctrl+Shift+R) ou abra numa aba anônima.';
+  }
+}, 8000);
+</script>
+<script src="config.js?v=3"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
-<script src="parsers.js"></script>
-<script src="app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="officecrypto.js?v=3"></script>
+<script src="parsers.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
