@@ -186,3 +186,10 @@ nav{grid-template-columns:repeat(6,minmax(0,1fr))}
 .bulk .w-desc{min-width:220px}
 #bulkGo{white-space:normal;line-height:1.2;padding:8px 14px}
 @media(max-width:600px){.bulkbar .bsum{margin-left:0;width:100%}}
+/* ---------- v6: fechamento de fatura ---------- */
+#cardRow .hint{grid-column:1/-1;font-size:13px;color:var(--grey);margin-top:-4px}
+#cardRow .hint.warn{color:light-dark(#8a5a00,#f2b705);font-weight:600}
+.fatrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end;padding:8px 0;border-bottom:1px solid var(--line)}
+.fatrow b{align-self:center;font-size:15px}
+.fatnota{background:var(--soft);border-radius:10px;padding:10px 12px}
+.day{text-transform:none}

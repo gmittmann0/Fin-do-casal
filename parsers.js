@@ -392,9 +392,35 @@
     return { saldo: s, ultimoAjuste };
   }
 
+
+  // ---------- FECHAMENTO DA FATURA ----------
+  const ultimoDia = (y, m) => new Date(y, m, 0).getDate();
+  const ymAdd = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+  // mês da fatura (o mês em que ela FECHA) de uma compra; sem fechamento configurado = mês da compra
+  function faturaDe(data, fecha) {
+    if (!fecha) return data.slice(0, 7);
+    const [y, m, d] = data.split('-').map(Number);
+    return d <= Math.min(fecha, ultimoDia(y, m)) ? data.slice(0, 7) : ymAdd(data.slice(0, 7), 1);
+  }
+  // período de compras de uma fatura: do dia seguinte ao fechamento anterior até o fechamento
+  function cicloFatura(fatYM, fecha) {
+    const [y, m] = fatYM.split('-').map(Number);
+    if (!fecha) return { ini: fatYM + '-01', fim: fatYM + '-' + pad(ultimoDia(y, m)) };
+    const p = ymAdd(fatYM, -1), [py, pm] = p.split('-').map(Number);
+    const antes = new Date(py, pm - 1, Math.min(fecha, ultimoDia(py, pm)) + 1);
+    return { ini: `${antes.getFullYear()}-${pad(antes.getMonth() + 1)}-${pad(antes.getDate())}`, fim: `${fatYM}-${pad(Math.min(fecha, ultimoDia(y, m)))}` };
+  }
+  // data de vencimento: no mesmo mês se o dia de vencimento vem depois do fechamento; senão no mês seguinte
+  function vencimentoFatura(fatYM, fecha, vence) {
+    if (!vence) return null;
+    const ym = fecha && vence <= fecha ? ymAdd(fatYM, 1) : fatYM, [y, m] = ym.split('-').map(Number);
+    return `${ym}-${pad(Math.min(vence, ultimoDia(y, m)))}`;
+  }
+
   // ---------- SINALEIRO DOS CARTÕES ----------
   // renda média líquida = média dos últimos 3 holerites "Mensal" de cada pessoa (até a competência do mês)
-  function calcSinal(rows, hols, pessoas, mes, hoje, lim) {
+  // ciclo(cartao) opcional: {ini, fim} do período da fatura do mês, para projetar no ritmo de cada cartão
+  function calcSinal(rows, hols, pessoas, mes, hoje, lim, ciclo) {
     const baixo = Number(lim?.baixo) || 20, excesso = Number(lim?.excesso) || 35;
     const minComp = (() => { const [y, m] = mes.split('-').map(Number); const d = new Date(y, m - 1 - 6, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); })();
     const rendaDe = id => {
@@ -409,21 +435,32 @@
     const cred = rows.filter(r => r.tipo === 'saida' && r.forma === 'credito');
     const atual = mes === hoje.slice(0, 7);
     const [y, m] = mes.split('-').map(Number), diasMes = new Date(y, m, 0).getDate(), dia = Number(hoje.slice(8, 10));
-    const projetar = rs => {
+    let projetou = false;
+    const projUm = (rs, ini, fim) => {
       const total = rs.reduce((s, r) => s + Number(r.valor), 0);
-      if (!atual || dia < 7) return total; // começo de mês: projeção não é confiável
+      if (hoje < ini || hoje > fim) return total;             // fatura ainda não começou ou já fechou
+      const passados = dayDiff(hoje, ini) + 1, dias = dayDiff(fim, ini) + 1;
+      if (passados < 7) return total;                          // começo do ciclo: projeção não é confiável
+      projetou = true;
       const ate = rs.filter(r => r.data <= hoje && !r.parcela).reduce((s, r) => s + Number(r.valor), 0);
-      const fixos = total - ate; // parcelas e lançamentos com data futura já conhecidos
-      return Math.round((ate / Math.max(1, dia) * diasMes + fixos) * 100) / 100;
+      return Math.round((ate / passados * dias + (total - ate)) * 100) / 100;
+    };
+    const projetar = rs => {
+      if (ciclo) {
+        const g = {}; rs.forEach(r => { (g[r.cartao || ''] = g[r.cartao || ''] || []).push(r); });
+        return Math.round(Object.entries(g).reduce((s, [c, list]) => { const ci = ciclo(c); return s + projUm(list, ci.ini, ci.fim); }, 0) * 100) / 100;
+      }
+      return projUm(rs, mes + '-01', mes + '-' + pad(diasMes));
     };
     const um = (rs, renda) => { const gasto = rs.reduce((s, r) => s + Number(r.valor), 0), proj = projetar(rs);
       const pct = renda > 0 ? gasto / renda * 100 : null, pctProj = renda > 0 ? proj / renda * 100 : null;
       return { gasto, proj, pct, pctProj, estado: estado(atual ? pctProj : pct) }; };
+    const total0 = um(cred, 0); // força o cálculo da projeção antes de ler "projetou"
     const porPessoa = pessoas.map(p => { const r = rendaDe(p.id); return { id: p.id, nome: p.nome, renda: r.renda, comps: r.comps, ...um(cred.filter(x => x.quem === p.id), r.renda) }; });
     const renda = porPessoa.reduce((s, p) => s + p.renda, 0);
-    return { atual, projetando: atual && dia >= 7, baixo, excesso, renda, semRenda: renda <= 0, ...um(cred, renda), porPessoa };
+    return { atual: atual || projetou, projetando: projetou, baixo, excesso, renda, semRenda: renda <= 0, ...um(cred, renda), porPessoa };
   }
 
-  const api = { linhaDoTempo, saldoEm, calcSinal, parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
+  const api = { faturaDe, cicloFatura, vencimentoFatura, linhaDoTempo, saldoEm, calcSinal, parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseTabela, ajustarParcelas, categoriaSugerida, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
   if (typeof module !== 'undefined') module.exports = api; else root.Parsers = api;
 })(this);

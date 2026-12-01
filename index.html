@@ -9,7 +9,7 @@
 <title>Contas do casal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 
@@ -78,7 +78,7 @@
       <div class="chips" id="fCat" aria-label="Categoria"></div>
       <div id="pagRow" class="stackf">
         <div class="seg" id="fForma"><button type="button" data-f="credito">Cartão</button><button type="button" data-f="debito">Débito/conta</button><button type="button" data-f="pix">Pix</button><button type="button" data-f="dinheiro">Dinheiro</button></div>
-        <div class="g2" id="cardRow"><select id="fCartao" aria-label="Cartão"></select><select id="fParc" aria-label="Parcelas"></select></div>
+        <div class="g2" id="cardRow"><select id="fCartao" aria-label="Cartão"></select><select id="fParc" aria-label="Parcelas"></select><small id="fatHint" class="hint"></small></div>
       </div>
       <div class="g2">
         <label class="sm" id="quemLab">Quem gastou<select id="fQuem"></select></label>
@@ -99,7 +99,7 @@
     <div class="kpis" id="kpis"></div>
     <div class="dgrid">
       <div class="panel wide"><h3>Sinaleiro dos cartões</h3><div id="dSinal"></div></div>
-      <div class="panel wide"><h3>Gasto por cartão</h3><div class="brk" id="dCards"></div></div>
+      <div class="panel wide"><h3 id="dCardsTit">Gasto por cartão</h3><div class="brk" id="dCards"></div></div>
       <div class="panel"><h3>Quem gastou</h3><div class="brk" id="dQuem"></div></div>
       <div class="panel"><h3>Por forma de pagamento</h3><div class="brk" id="dForma"></div></div>
       <div class="panel wide"><h3>Últimos 6 meses</h3><div class="cols6" id="d6"></div><p class="legend"><i class="k1"></i>Entradas <i class="k2"></i>Saídas</p></div>
@@ -211,6 +211,9 @@
         <h2>Cartões e categorias</h2>
         <form id="cfgF" class="stackf">
           <label class="sm">Cartões de crédito (vírgula entre eles; coloque o nome do dono, ex.: Nubank Carol)<input id="cCartoes"></label>
+          <h3>Fechamento e vencimento das faturas</h3>
+          <p class="muted">Compras depois do dia do fechamento entram na fatura do mês seguinte. Se mudar a lista de cartões acima, salve para os novos aparecerem aqui.</p>
+          <div id="cFat"></div>
           <label class="sm">Categorias de saída<textarea id="cCatS"></textarea></label>
           <label class="sm">Categorias de entrada<input id="cCatE"></label>
           <h3>Sinaleiro dos cartões</h3>
@@ -241,13 +244,13 @@ setTimeout(function () {
   }
 }, 8000);
 </script>
-<script src="config.js?v=5"></script>
+<script src="config.js?v=6"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="officecrypto.js?v=5"></script>
-<script src="parsers.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="officecrypto.js?v=6"></script>
+<script src="parsers.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -31,6 +31,11 @@ const pessoaPorNome = t => { const ws = semAcento(t).split(/\s+/); return PES.fi
 let sb = null, me = null, cfg = { ...DEF }, mes = today().slice(0, 7), rows = [], rows6 = [], hols = [], fixas = [], lastBy = {}, started = false;
 let movs = [], ev = [], invTipo = 'aporte';
 const lastDay = ym => { const [y, m] = ym.split('-').map(Number); return ym + '-' + pad(new Date(y, m, 0).getDate()); };
+// fechamento/vencimento de cada cartão (Ajustes) e mês "de referência" de cada lançamento
+const finfo = c => (cfg.faturas || {})[c] || null;
+const isCred = r => r.tipo === 'saida' && r.forma === 'credito';
+const mesDe = r => isCred(r) ? X.faturaDe(r.data, finfo(r.cartao)?.fecha) : r.data.slice(0, 7);
+const cicloDe = (c, ym) => X.cicloFatura(ym || mes, finfo(c)?.fecha);
 const ateDia = () => mes === today().slice(0, 7) ? today() : lastDay(mes);
 let tipo = 'saida', forma = ls.get('forma', 'credito'), cat = '', editId = null, hEdit = null;
 
@@ -98,12 +103,17 @@ async function loadFixas() {
   fixas = data || []; renderFixas(); render();
 }
 let loading = 0;
+let proximas = [];
 async function loadMonth() {
-  const my = ++loading, [a, b] = monthRange(mes);
+  // busca também o mês anterior: compras feitas depois do fechamento caem na fatura deste mês
+  const my = ++loading, a = addMonths(mes, -1) + '-01', b = addMonths(mes, 1) + '-01';
   const { data, error } = await sb.from('lancamentos').select('*').gte('data', a).lt('data', b).order('data', { ascending: false }).order('criado_em', { ascending: false });
   if (my !== loading) return;
   if (error) return status('Erro ao ler lançamentos: ' + error.message);
-  status(''); rows = (data || []).map(r => ({ ...r, valor: Number(r.valor) })); render();
+  const all = (data || []).map(r => ({ ...r, valor: Number(r.valor) }));
+  rows = all.filter(r => mesDe(r) === mes);
+  proximas = all.filter(r => r.data.slice(0, 7) === mes && mesDe(r) > mes);
+  status(''); render();
 }
 async function loadActivity() {
   const res = await Promise.all(PES.map(p => sb.from('lancamentos').select('*').eq('lancado_por', p.id).order('criado_em', { ascending: false }).limit(1)));
@@ -114,7 +124,7 @@ let dashLoading = 0;
 async function loadDash() {
   const my = ++dashLoading, ano = mes.slice(0, 4), desde = [ano + '-01', addMonths(mes, -6)].sort()[0];
   const [l, h] = await Promise.all([
-    sb.from('lancamentos').select('tipo,valor,data,forma').gte('data', addMonths(mes, -5) + '-01').lt('data', addMonths(mes, 1) + '-01'),
+    sb.from('lancamentos').select('tipo,valor,data,forma,cartao').gte('data', addMonths(mes, -6) + '-01').lt('data', addMonths(mes, 1) + '-01'),
     sb.from('holerites').select('*').gte('competencia', desde).lte('competencia', ano + '-12').order('competencia', { ascending: false })
   ]);
   if (my !== dashLoading) return;
@@ -159,13 +169,24 @@ function renderForm() {
   $('fParc').disabled = !!editId;
   $('fQuem').innerHTML = quemOpts($('fQuem').value || me.id);
   if (!$('fData').value) $('fData').value = today();
+  fatHint();
   $('fSave').textContent = editId ? 'Salvar alteração' : (tipo === 'saida' ? 'Lançar saída' : 'Lançar entrada');
   $('fCancel').hidden = !editId;
 }
 $('fTipo').onclick = e => { const b = e.target.closest('button'); if (b) { tipo = b.dataset.t; renderForm(); } };
 $('fForma').onclick = e => { const b = e.target.closest('button'); if (b) { forma = b.dataset.f; ls.set('forma', forma); renderForm(); } };
 $('fCat').onclick = e => { const b = e.target.closest('button'); if (b) { cat = b.dataset.c; renderForm(); } };
-$('fCartao').onchange = () => ls.set('cartao', $('fCartao').value);
+$('fCartao').onchange = () => { ls.set('cartao', $('fCartao').value); fatHint(); };
+$('fData').addEventListener('change', () => fatHint());
+function fatHint() {
+  const el = $('fatHint'); if (!el) return;
+  if (tipo !== 'saida' || forma !== 'credito') { el.textContent = ''; return; }
+  const c = $('fCartao').value, fi = finfo(c), d = $('fData').value || today();
+  if (!fi?.fecha) { el.textContent = 'Dica: informe o dia de fechamento deste cartão em Ajustes para separar as faturas.'; return; }
+  const fm = X.faturaDe(d, fi.fecha), ci = X.cicloFatura(fm, fi.fecha), v = X.vencimentoFatura(fm, fi.fecha, fi.vence);
+  el.textContent = `Vai para a fatura de ${mesNome(fm)} (fecha ${br(ci.fim)}${v ? ', vence ' + br(v) : ''})${fm !== d.slice(0, 7) ? ' — já passou do fechamento deste mês' : ''}.`;
+  el.classList.toggle('warn', fm !== d.slice(0, 7));
+}
 $('fCancel').onclick = () => resetForm();
 function resetForm() {
   editId = null; $('fValor').value = ''; $('fDesc').value = ''; $('fParc').value = '1'; $('fData').value = today();
@@ -200,8 +221,9 @@ $('f').onsubmit = async e => {
 /* ---------- listas ---------- */
 const pgLabel = r => r.tipo === 'saida' ? (r.forma === 'credito' ? (r.cartao || 'Cartão') : FORMAS[r.forma] || '') : '';
 function meta(r) {
+  const fat = isCred(r) && mesDe(r) !== r.data.slice(0, 7) ? 'fatura de ' + mesNome(mesDe(r)) : '';
   const por = r.lancado_por && r.lancado_por !== r.quem ? 'lançado por ' + nome(r.lancado_por) : '';
-  return [r.categoria, nome(r.quem), pgLabel(r), por].filter(Boolean).join(' · ');
+  return [r.categoria, nome(r.quem), pgLabel(r), fat, por].filter(Boolean).join(' · ');
 }
 const li = r => `<li><div class="d" data-e="${esc(r.id)}"><b>${r.conferido ? '<span class="ok">✓</span> ' : ''}${esc(r.descricao)}</b><small>${esc(meta(r))}</small></div><span class="v${r.tipo === 'entrada' ? ' ok' : ''}">${r.tipo === 'entrada' ? '+' : '−'} ${esc(brl(r.valor))}</span><button class="x" data-x="${esc(r.id)}" aria-label="Apagar">×</button></li>`;
 async function onListClick(e) {
@@ -252,11 +274,12 @@ function render() {
     .sort((a, b) => b.data.localeCompare(a.data) || String(b.criado_em).localeCompare(String(a.criado_em)));
   let html = '', last = '';
   vis.forEach(r => {
-    if (r.data !== last) { if (last) html += '</ul>'; last = r.data; const [yy, mm, dd] = r.data.split('-').map(Number); html += `<div class="day">${esc(new Date(yy, mm - 1, dd).toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' }))}</div><ul class="lst">`; }
+    if (r.data !== last) { if (last) html += '</ul>'; last = r.data; const [yy, mm, dd] = r.data.split('-').map(Number); html += `<div class="day">${esc(cap(new Date(yy, mm - 1, dd).toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' })))}</div><ul class="lst">`; }
     html += li(r);
   });
   const tv = sum(vis, r => r.tipo === 'saida');
-  $('list').innerHTML = vis.length ? (fq || ff ? `<p class="muted">Saídas com esse filtro: <b>${esc(brl(tv))}</b></p>` : '') + html + '</ul>' : '<p class="muted">Nada com esse filtro.</p>';
+  const nota = proximas.length ? `<p class="muted fatnota">${proximas.length} compra${proximas.length > 1 ? 's' : ''} de ${esc(mesNome(mes))} no cartão (${esc(brl(sum(proximas)))}) já ${proximas.length > 1 ? 'vão' : 'vai'} para a fatura do mês seguinte e ${proximas.length > 1 ? 'aparecem' : 'aparece'} lá. As compras do fim do mês passado que caíram nesta fatura estão aqui.</p>` : '';
+  $('list').innerHTML = nota + (vis.length ? (fq || ff ? `<p class="muted">Saídas com esse filtro: <b>${esc(brl(tv))}</b></p>` : '') + html + '</ul>' : '<p class="muted">Nada com esse filtro.</p>');
 
   const pend = fixas.filter(f => f.ativa && !rows.some(r => r.fixa_id === f.id));
   $('fixasBox').innerHTML = pend.length ? `<div class="fixasbox"><span><b>${pend.length} conta${pend.length > 1 ? 's' : ''} fixa${pend.length > 1 ? 's' : ''}</b> ainda não lançada${pend.length > 1 ? 's' : ''} em ${esc(mesNome(mes))} — ${esc(brl(pend.reduce((s, f) => s + Number(f.valor), 0)))}</span><button class="ghost" id="lancFixas">Lançar agora</button></div>` : '';
@@ -270,7 +293,7 @@ function renderDash() {
   const nm = cap(mesNome(mes)), prev = addMonths(mes, -1), prevN = mesNome(prev, { month: 'short' }).replace('.', '');
   $('dTit').textContent = nm + ' em resumo';
   const sai = rows.filter(r => r.tipo === 'saida');
-  const pr = rows6.filter(r => r.data.slice(0, 7) === prev);
+  const pr = rows6.filter(r => mesDe(r) === prev);
   const k = [
     ['Entradas', sum(rows, r => r.tipo === 'entrada'), sum(pr, r => r.tipo === 'entrada')],
     ['Saídas', sum(sai), sum(pr, r => r.tipo === 'saida')],
@@ -288,9 +311,12 @@ function renderDash() {
     const cs = cred.filter(r => (r.cartao || 'Cartão') === c);
     const porQ = group(cs, r => nome(r.quem)).map(([q, v]) => `${q} ${brl(v)}`).join(' · ');
     const conf = cs.filter(r => r.conferido).length;
-    subs[c] = `${cs.length} compra${cs.length > 1 ? 's' : ''} · ${porQ}${conf ? ` · ${conf} conferida${conf > 1 ? 's' : ''}` : ''}`;
+    const fi = finfo(c), ci = cicloDe(c), venc = fi ? X.vencimentoFatura(mes, fi.fecha, fi.vence) : null;
+    const st = fi?.fecha ? ` · fecha ${br(ci.fim)}${venc ? ' · vence ' + br(venc) : ''} · ${today() > ci.fim ? 'fechada' : today() < ci.ini ? 'ainda não abriu' : 'aberta'}` : '';
+    subs[c] = `${cs.length} compra${cs.length > 1 ? 's' : ''} · ${porQ}${conf ? ` · ${conf} conferida${conf > 1 ? 's' : ''}` : ''}${st}`;
   });
   bars($('dCards'), group(cred, r => r.cartao || 'Cartão'), subs);
+  $('dCardsTit').textContent = Object.keys(cfg.faturas || {}).some(c => finfo(c)?.fecha) ? 'Faturas de ' + mesNome(mes) + ' por cartão' : 'Gasto por cartão';
   bars($('dQuem'), group(sai, r => nome(r.quem)));
   bars($('dForma'), group(sai, r => FORMAS[r.forma] || 'Outro'));
   bars($('dCat'), group(sai, r => r.categoria || 'Outros').slice(0, 8));
@@ -299,7 +325,7 @@ function renderDash() {
 
   // 6 meses
   const ms = Array.from({ length: 6 }, (_, i) => addMonths(mes, i - 5));
-  const agg = ms.map(m => { const r = rows6.filter(x => x.data.slice(0, 7) === m); return [m, sum(r, x => x.tipo === 'entrada'), sum(r, x => x.tipo === 'saida')]; });
+  const agg = ms.map(m => { const r = rows6.filter(x => mesDe(x) === m); return [m, sum(r, x => x.tipo === 'entrada'), sum(r, x => x.tipo === 'saida')]; });
   const mx = Math.max(1, ...agg.flatMap(a => [a[1], a[2]]));
   $('d6').innerHTML = agg.map(([m, e, s]) => `<div class="${m === mes ? 'cur' : ''}" title="${esc(cap(mesNome(m)))}: entradas ${esc(brl(e))}, saídas ${esc(brl(s))}"><div class="pair"><i style="height:${(e / mx * 100).toFixed(1)}%"></i><i class="s" style="height:${(s / mx * 100).toFixed(1)}%"></i></div><span class="lbl">${esc(mesNome(m, { month: 'short' }).replace('.', ''))}</span></div>`).join('');
 
@@ -372,6 +398,7 @@ function renderCfg() {
   if (!me) return;
   $('cBaixo').value = cfg.sinal?.baixo ?? 20; $('cExcesso').value = cfg.sinal?.excesso ?? 35;
   $('pgCartao').innerHTML = opts(cfg.cartoes, $('pgCartao').value); if (!$('pgData').value) $('pgData').value = today(); if (!$('invData').value) $('invData').value = today();
+  $('cFat').innerHTML = cfg.cartoes.map(c => { const f = finfo(c) || {}; return `<div class="fatrow"><b>${esc(c)}</b><label class="sm">Fecha dia<input type="number" min="1" max="31" data-fc="${esc(c)}" data-k="fecha" value="${f.fecha || ''}" placeholder="—"></label><label class="sm">Vence dia<input type="number" min="1" max="31" data-fc="${esc(c)}" data-k="vence" value="${f.vence || ''}" placeholder="—"></label></div>`; }).join('');
   $('cCartoes').value = cfg.cartoes.join(', '); $('cCatS').value = cfg.catS.join(', '); $('cCatE').value = cfg.catE.join(', ');
   $('fxCat').innerHTML = opts(cfg.catS, $('fxCat').value || 'Aluguel'); $('fxCartao').innerHTML = opts(cfg.cartoes, $('fxCartao').value);
   $('fatCartao').innerHTML = opts(cfg.cartoes, $('fatCartao').value);
@@ -381,10 +408,13 @@ $('cfgF').onsubmit = async e => {
   e.preventDefault();
   const n = { cartoes: list($('cCartoes').value), catS: list($('cCatS').value), catE: list($('cCatE').value), sinal: { baixo: Number($('cBaixo').value) || 20, excesso: Number($('cExcesso').value) || 35 } };
   if (n.sinal.excesso <= n.sinal.baixo) return toast('O limite de excesso precisa ser maior que o de baixo.');
+  n.faturas = {};
+  document.querySelectorAll('#cFat [data-fc]').forEach(i => { const c = i.dataset.fc, v = Number(i.value); if (!n.cartoes.includes(c)) return; n.faturas[c] = n.faturas[c] || {}; if (v >= 1 && v <= 31) n.faturas[c][i.dataset.k] = v; });
+  for (const c of n.cartoes) if (!n.faturas[c] && finfo(c)) n.faturas[c] = finfo(c);
   if (!n.cartoes.length || !n.catS.length || !n.catE.length) return toast('Preencha cartões e categorias.');
   const { error } = await sb.from('config').upsert({ chave: 'geral', valor: n });
   if (error) return fail(error, 'salvar os ajustes');
-  cfg = { ...DEF, ...n }; renderCfg(); renderForm(); render(); toast('Ajustes salvos para os dois.');
+  cfg = { ...DEF, ...n }; renderCfg(); renderForm(); loadMonth(); loadDash(); toast('Ajustes salvos para os dois.');
 };
 
 /* ---------- PDF ---------- */
@@ -698,18 +728,18 @@ const luz = (estado, big) => `<span class="tl${big ? ' big' : ''}" aria-hidden="
 const pc = v => v == null ? '—' : Math.round(v) + '%';
 function renderSinal() {
   if (!me) return;
-  const sg = X.calcSinal(rows, hols, PES, mes, today(), cfg.sinal || DEF.sinal), nm = mesNome(mes);
+  const sg = X.calcSinal(rows, hols, PES, mes, today(), cfg.sinal || DEF.sinal, c => cicloDe(c)), nm = mesNome(mes);
   if (sg.semRenda) {
     $('sinal').innerHTML = `${luz(null)}<span><b>Sinaleiro dos cartões</b><br>Importe os holerites dos últimos meses para ativar.</span>`;
     $('dSinal').innerHTML = `<div class="sgrid">${luz(null, true)}<p>Precisa de pelo menos um holerite (de preferência os 3 últimos) para calcular a renda média e comparar com o gasto nos cartões. Importe em <a href="#importar">Importar → Holerite</a>.</p></div>`;
     return;
   }
-  const [rot] = EST[sg.estado], ritmo = sg.projetando ? ` No ritmo atual, fecha o mês em ${brl(sg.proj)} (${pc(sg.pctProj)}).` : sg.atual ? ' (Começo do mês: ainda sem projeção.)' : '';
-  $('sinal').innerHTML = `${luz(sg.estado)}<span><b class="st-${sg.estado}">Cartões: ${esc(rot)}</b> · ${esc(brl(sg.gasto))} em ${esc(nm)} = ${esc(pc(sg.pct))} da renda média (${esc(brl(sg.renda))}).${esc(ritmo)}</span>`;
+  const [rot] = EST[sg.estado], ritmo = sg.projetando ? ` No ritmo atual, a fatura fecha em ${brl(sg.proj)} (${pc(sg.pctProj)}).` : '';
+  $('sinal').innerHTML = `${luz(sg.estado)}<span><b class="st-${sg.estado}">Cartões: ${esc(rot)}</b> · ${esc(brl(sg.gasto))} na fatura de ${esc(nm)} = ${esc(pc(sg.pct))} da renda média (${esc(brl(sg.renda))}).${esc(ritmo)}</span>`;
   const max = Math.max(sg.excesso * 1.6, (sg.pctProj || 0) * 1.08, (sg.pct || 0) * 1.08, 10);
   const x = v => Math.min(100, v / max * 100).toFixed(1) + '%';
   const comps = [...new Set(sg.porPessoa.flatMap(p => p.comps))].sort().map(c => mesNome(c, { month: 'short' }).replace('.', ''));
-  $('dSinal').innerHTML = `<div class="sgrid">${luz(sg.estado, true)}<p><b class="st-${sg.estado}" style="font-size:20px">${esc(rot)}</b><br>Gasto nos cartões em ${esc(nm)}: <b>${esc(brl(sg.gasto))}</b>, ou ${esc(pc(sg.pct))} da renda líquida média de ${esc(brl(sg.renda))} (holerites de ${esc(comps.join(', '))}).${esc(ritmo)}</p></div>
+  $('dSinal').innerHTML = `<div class="sgrid">${luz(sg.estado, true)}<p><b class="st-${sg.estado}" style="font-size:20px">${esc(rot)}</b><br>Faturas de ${esc(nm)}: <b>${esc(brl(sg.gasto))}</b>, ou ${esc(pc(sg.pct))} da renda líquida média de ${esc(brl(sg.renda))} (holerites de ${esc(comps.join(', '))}).${esc(ritmo)}</p></div>
     <div class="gwrap"><div class="gauge"><span class="z1" style="width:${x(sg.baixo)}"></span><span class="z2" style="width:calc(${x(sg.excesso)} - ${x(sg.baixo)})"></span><span class="z3" style="flex:1"></span></div>
       <span class="mk" style="left:${x(sg.pct || 0)}"><em>hoje ${esc(pc(sg.pct))}</em></span>
       ${sg.projetando ? `<span class="mk p" style="left:${x(sg.pctProj || 0)}"><em>ritmo ${esc(pc(sg.pctProj))}</em></span>` : ''}

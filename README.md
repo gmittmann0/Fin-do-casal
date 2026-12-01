@@ -77,6 +77,13 @@ Abra o link no celular → **Compartilhar → Adicionar à Tela de Início** (iP
 
 **Dica de nome de cartão:** coloque o nome do dono (ex.: "Nubank Carol"). O que for lançado a partir da fatura já vai para a pessoa certa.
 
+## Fechamento das faturas
+Em **Ajustes → Fechamento e vencimento das faturas**, informe para cada cartão o dia em que a fatura fecha e o dia em que vence.
+- A **fatura de dezembro** é a que **fecha em dezembro**. Com fechamento no dia 27, ela pega as compras de 28/11 a 27/12. Uma compra no dia 28/12 já entra na fatura de janeiro.
+- No mês, os gastos no cartão contam **pela fatura**, e débito, Pix e entradas contam pela data. Isso vale para "Nos cartões", a sobra do mês, o painel e o sinaleiro. Na aba Mês aparecem as compras do fim do mês anterior que caíram nesta fatura, com o aviso "fatura de …", e um recado sobre as que já foram para a próxima.
+- No lançamento, ao escolher o cartão, o app avisa em qual fatura a compra vai entrar e quando ela vence.
+- Cartão sem fechamento configurado continua contando pelo mês da compra.
+
 ## Saldo em conta x sobra do mês
 O topo mostra dois números diferentes, de propósito:
 - **Saldo em conta**: o dinheiro de verdade na conta conjunta. Passa de um mês para o outro. Começa no último **ajuste** (o saldo que vocês informam olhando o app do banco). Depois soma as entradas e desconta o que sai da conta: débito, Pix, dinheiro, **pagamentos de fatura** e aportes. A compra no cartão só sai da conta quando a fatura é paga. Por isso, registre o pagamento (aba Conta, ou o botão no fim da conferência da fatura).
@@ -85,7 +92,7 @@ O topo mostra dois números diferentes, de propósito:
 
 ## Sinaleiro dos cartões
 - Renda de referência = média do **líquido** dos últimos 3 holerites mensais de cada um (13º e férias ficam de fora), somando os dois.
-- Gasto = compras no crédito do mês. No mês atual, a partir do dia 7, o app também mostra a projeção "no ritmo atual".
+- Gasto = valor das faturas do mês (ou compras no crédito do mês, para cartões sem fechamento configurado). Com a fatura aberta há pelo menos 7 dias, o app também mostra a projeção "no ritmo atual" até o fechamento.
 - 🟢 **Baixo** até 20% da renda · 🟡 **Controlado** até 35% · 🔴 **Em excesso** acima disso. Os limites podem ser mudados em Ajustes.
 - Também aparece por pessoa, comparando os cartões de cada um com a renda dele(a). Gastos marcados como "Casal" entram só no total.
 
