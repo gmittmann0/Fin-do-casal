@@ -1,6 +1,6 @@
 # Contas do casal
 
-App web para a Carol e o Gustavo lançarem entradas e gastos ao longo do dia, pelo celular ou pelo PC, e verem no fim do mês se a conta fecha — e quem deve quanto para quem.
+App web para a Carol e o Gustavo lançarem entradas e gastos ao longo do dia, pelo celular ou pelo PC, acompanharem o gasto de cada cartão e verem no fim do mês se a conta conjunta fecha.
 
 - **Site:** GitHub Pages (grátis)
 - **Banco de dados e login:** Supabase, plano Free (grátis)
@@ -10,13 +10,15 @@ App web para a Carol e o Gustavo lançarem entradas e gastos ao longo do dia, pe
 
 | Aba | Para quê |
 |---|---|
-| **Lançar** | Valor, descrição, categoria, **de quem é** (Carol, Gustavo ou Casal), forma de pagamento (cartão, débito, Pix, dinheiro), quem pagou, parcelas. |
-| **Mês** | Tudo do mês por dia, filtros, totais por categoria e por cartão, botão para lançar as contas fixas do mês, copiar CSV. |
-| **Casal** | Entradas, gastos individuais, parte de cada um nos gastos do casal, sobra de cada um e o **acerto**: "Gustavo deve R$ X para a Carol". |
-| **Importar** | Holerite (PDF) vira entrada. Fatura (PDF, CSV ou OFX) é cruzada com o que foi lançado: o que bate, o que falta, o que sobra. |
-| **Ajustes** | Contas fixas (aluguel, luz…), forma de dividir os gastos do casal (meio a meio, proporcional à renda ou percentual fixo), cartões e categorias. |
+| **Lançar** | No topo, o **último lançamento de cada um** ("Carol gastou R$ 45,90 no Nubank Carol · há 2 h"). Abaixo, o lançamento rápido: valor, descrição, categoria, forma (cartão, débito/conta, Pix, dinheiro), qual cartão, parcelas e quem gastou. |
+| **Painel** | Resumo do mês com comparação com o mês anterior, gasto por cartão (e de quem em cada cartão), quem gastou, categorias, maiores gastos, últimos 6 meses, holerites detalhados e **impostos descontados mês a mês no ano**. |
+| **Mês** | Todos os lançamentos por dia, com filtros por pessoa e por cartão, botão para lançar as contas fixas, copiar CSV. |
+| **Importar** | **Holerite**: lê todas as linhas (salário, comissões, INSS, IRRF, plano de saúde, vale…), classifica, confere com o líquido e salva; o líquido pode entrar como entrada da conta. **Fatura**: PDF, CSV ou OFX cruzado com o que foi lançado. |
+| **Ajustes** | Contas fixas da conta conjunta, cartões e categorias. |
 
-O login é só um **código**: cada um tem o seu, e o app já sabe quem entrou. Depois do primeiro acesso, o aparelho fica conectado.
+O login é só um **código**: cada um tem o seu, e o app já sabe quem entrou e quem lançou o quê.
+
+**Já rodou a versão anterior do `supabase.sql`?** Rode o arquivo novo por cima. Ele só acrescenta o que falta (tabela de holerites e colunas novas) e não apaga nada.
 
 ---
 
@@ -61,28 +63,30 @@ Abra o link no celular → **Compartilhar → Adicionar à Tela de Início** (iP
 ---
 
 ## Como usar no dia a dia
-- **Gastou?** Abre, digita o valor, toca na categoria, diz se é seu ou do casal, escolhe a forma — *Lançar*. Leva ~10 segundos.
-- **Pagou algo que era do outro** (ex.: Carol pagou o aluguel do casal no Pix dela)? Marque *Casal* e *Quem pagou: Carol*. O acerto do mês já considera.
+- **Gastou?** Abra o app, digite o valor, toque na categoria, escolha o cartão e toque em *Lançar*. Leva uns 10 segundos. O outro vê na tela inicial que você lançou.
+- **Compra dos dois** (mercado, jantar): escolha "Casal" em *Quem gastou*.
 - **Início do mês:** na aba *Mês*, toque em **Lançar agora** nas contas fixas. Se a luz veio diferente, toque no lançamento e ajuste o valor.
-- **Salário caiu:** *Importar → Holerite*. Se o app não achar o líquido com certeza, ele mostra os maiores valores do PDF para você tocar no certo.
-- **Fatura fechou:** *Importar → Fatura*. Escolha o cartão e o mês de vencimento. **O CSV ou OFX baixado do app/site do banco é bem mais preciso que o PDF.** Confira as linhas, toque em *Conferir* e:
+- **Holerite:** em *Importar → Holerite*, envie o PDF. Confira as linhas: se o app mostrar **✓ Confere com o líquido do PDF**, é só salvar. Se não conferir, corrija o tipo (provento/desconto) ou o valor da linha indicada. Os descontos (INSS, IRRF, plano de saúde…) **não** viram saídas da conta, porque já saíram antes do salário cair. Eles aparecem no *Painel*, e o líquido entra como entrada.
+- **Fatura fechou:** em *Importar → Fatura*, escolha o cartão e o mês de vencimento. **O CSV ou OFX baixado do app/site do banco é bem mais preciso que o PDF.** Confira as linhas, toque em *Conferir* e:
   - **Batem** → marque como conferidos (ganham ✓);
-  - **Ninguém lançou** → *Lançar* (entram como "Outros" do dono do cartão — ajuste depois);
+  - **Ninguém lançou** → *Lançar* (entram como "Outros" do dono do cartão);
   - **Não está na fatura** → provavelmente cai na próxima, ou o valor foi digitado diferente.
 
-**Dica de nome de cartão:** coloque o nome da pessoa no cartão (ex.: "Nubank Carol"). Assim, o que for lançado a partir da fatura já vai para a pessoa certa.
+**Dica de nome de cartão:** coloque o nome do dono (ex.: "Nubank Carol"). O que for lançado a partir da fatura já vai para a pessoa certa.
 
 ## Como as contas são feitas
-- **Saldo do casal** = todas as entradas − todas as saídas do mês (gasto conta no mês da compra; parcelas, uma por mês).
-- **Gasto de cada um** = gastos individuais + a parte dele(a) nos gastos do casal.
-- **Acerto** = quanto cada um pagou de fato − quanto era dele(a). Se a Carol pagou mais do que a parte dela, o Gustavo deve a diferença.
+- **Sobra na conta** = entradas − saídas do mês (o gasto conta no mês da compra; parcelas, uma por mês).
+- **Nos cartões** = soma das saídas no crédito do mês, por cartão.
+- **Holerite:** proventos − descontos = líquido. O app confere com o líquido impresso no PDF.
+- **Impostos no ano** = soma das linhas do grupo *Imposto* (INSS, IRRF) de todos os holerites do ano, por competência.
 
 ## Arquivos
 - `index.html` — telas · `style.css` — visual · `app.js` — funcionamento
-- `parsers.js` — leitura de holerite/fatura, cruzamento e cálculo da divisão
+- `parsers.js` — leitura de holerite/fatura e cruzamento com os lançamentos
 - `config.js` — **seus dados do Supabase** · `supabase.sql` — estrutura do banco
 - `.github/workflows/manter-banco-ativo.yml` — robô que evita a pausa do banco
 
 ## Limitações desta versão
-- A leitura de PDF procura padrões comuns ("Líquido a receber", linhas "DD/MM descrição valor"). Cada banco/empresa tem um layout; se algum não for lido direito, envie o arquivo (sem dados sensíveis, ou só o texto) para ajustar o leitor.
+- O holerite é lido pelas colunas "Vencimentos/Proventos" e "Descontos" do cabeçalho; sem cabeçalho, pelo nome de cada linha. Cada empresa tem um layout. Se algum não for lido direito, dá para corrigir as linhas na tela antes de salvar, e vale mandar o layout para ajustar o leitor.
+- A fatura em PDF é lida por linhas no formato "DD/MM descrição valor".
 - PDF escaneado (imagem) não é lido — use o CSV/OFX ou digite.

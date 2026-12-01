@@ -19,6 +19,119 @@
   const NUM = '(\\d{1,3}(?:\\.\\d{3})*,\\d{2})';
 
   // ---------- HOLERITE ----------
+  const MONEY = /^-?\d{1,3}(?:\.\d{3})*,\d{2}-?$/;
+  const REF = /^\d{1,3}(?:[.,:]\d{1,2})?%?$|^\d{1,3}:\d{2}$/;
+  const FIM = /total\s+(de\s+)?(vencimentos|proventos|descontos)|valor\s+l[íi]quido|l[íi]quido\s+a\s+receber|total\s+l[íi]quido|sal[áa]rio\s+contr|base\s+c[áa]lc/i;
+
+  // classifica uma linha do holerite
+  function grupoHolerite(desc, tipo) {
+    const d = String(desc).toLowerCase();
+    if (tipo === 'desconto') {
+      if (/\binss\b|\birrf\b|imposto|\bi\.?r\.?(r\.?f\.?)?(\s|$|\/)|\bir\s/.test(d)) return 'Imposto';
+      if (/sa[uú]de|m[eé]dic|unimed|amil|odonto|dental|hospital|coparticip|bradesco\s*sa|sul\s?am[eé]rica|hapvida|notre/.test(d)) return 'Saúde';
+      if (/previd|pgbl|vgbl|fundo\s+de\s+pens|funda[çc][ãa]o/.test(d)) return 'Previdência';
+      if (/empr[eé]st|consign/.test(d)) return 'Empréstimo';
+      if (/vale|\bvt\b|\bvr\b|\bva\b|alimenta|refei|transporte|aux[ií]lio|creche|cesta/.test(d)) return 'Benefícios';
+      if (/adiant/.test(d)) return 'Adiantamento';
+      if (/sindic|contrib|assistencial|associa/.test(d)) return 'Sindicato';
+      if (/falta|atraso|dsr/.test(d)) return 'Faltas';
+      return 'Outros descontos';
+    }
+    if (/f[eé]rias|1\/3/.test(d)) return 'Férias';
+    if (/13|d[eé]cimo/.test(d)) return '13º';
+    if (/hora|h\.\s?e|extra|adic.*noturn|noturno/.test(d)) return 'Horas extras';
+    if (/comiss|b[oô]nus|pr[eê]mio|plr|ppr|gratific|participa/.test(d)) return 'Variável';
+    if (/sal[aá]rio|ordenado|honor|pr[oó]-?labore|base/.test(d)) return 'Salário';
+    return 'Outros proventos';
+  }
+  const ehDescontoPorNome = d => /\binss\b|\birrf\b|imposto|\bi\.?r\.?\s|desc|plano|sa[uú]de|unimed|odonto|amil|vale\s*transp|\bv\.?t\.?\b|adiant|contrib|sindic|falta|atraso|pens[aã]o|previd|pgbl|vgbl|empr[eé]st|consign|seguro|coparticip|mensalidade/i.test(d);
+
+  // quebra os itens de uma linha do PDF em palavras com posição x estimada
+  function tokens(line) {
+    const out = [];
+    for (const it of line) {
+      const parts = String(it.s).split(/(\s+)/); let off = 0; const len = Math.max(1, it.s.length), w = it.w || it.s.length * 5;
+      for (const p of parts) {
+        if (p.trim()) out.push({ s: p, cx: it.x + w * (off + p.length / 2) / len });
+        off += p.length;
+      }
+    }
+    return out.sort((a, b) => a.cx - b.cx);
+  }
+
+  // lines: [[{x,w,s}, ...], ...] na ordem da página (de cima para baixo)
+  function parseHoleriteDetalhado(lines) {
+    const text = lines.map(l => l.map(i => i.s).join(' ')).join('\n');
+    const resumo = parseHolerite(text);
+    const toks = lines.map(tokens);
+    // cabeçalho com colunas
+    let hi = -1, col = {};
+    toks.forEach((t, i) => {
+      if (hi >= 0) return;
+      const v = t.find(k => /^(vencimentos?|proventos?|cr[ée]ditos?)$/i.test(k.s)), d = t.find(k => /^descontos?$/i.test(k.s));
+      if (v && d) { hi = i; col.v = v.cx; col.d = d.cx; const r = t.find(k => /^(ref\.?|refer[êe]ncia|qtd\.?|quant\.?|quantidade)$/i.test(k.s)); if (r) col.r = r.cx; }
+    });
+    const itens = [];
+    const start = hi >= 0 ? hi + 1 : 0;
+    for (let i = start; i < toks.length; i++) {
+      const t = toks[i], raw = t.map(k => k.s).join(' ');
+      if (hi >= 0 && FIM.test(raw)) break;
+      const money = t.filter(k => MONEY.test(k.s));
+      if (!money.length) continue;
+      let words = t.filter(k => !MONEY.test(k.s));
+      let codigo = '';
+      if (words[0] && /^\d{2,5}[a-z]?$/i.test(words[0].s)) { codigo = words[0].s; words = words.slice(1); }
+      // referência numérica solta (ex.: 30,00 / 220:00 / 11%) logo após a descrição
+      let referencia = '';
+      const refTok = words.length && REF.test(words[words.length - 1].s) && words.length > 1 ? words.pop() : null;
+      if (refTok) referencia = refTok.s;
+      const descricao = words.map(k => k.s).join(' ').replace(/\s+/g, ' ').trim();
+      if (!descricao || !/[a-zà-ú]/i.test(descricao)) continue;
+      if (hi < 0 && (!codigo || FIM.test(descricao))) continue; // sem cabeçalho, só linhas com código
+      let valorTok = money[money.length - 1], tipo;
+      if (hi >= 0) {
+        // escolhe por coluna
+        const near = k => { const ds = [['v', col.v], ['d', col.d], ['r', col.r]].filter(c => c[1] != null).map(([n, x]) => [n, Math.abs(k.cx - x)]).sort((a, b) => a[1] - b[1]); return ds[0][0]; };
+        const cls = money.map(k => ({ k, c: near(k) }));
+        const val = cls.filter(c => c.c !== 'r');
+        if (!val.length) continue;
+        const ref = cls.find(c => c.c === 'r'); if (ref && !referencia) referencia = ref.k.s;
+        valorTok = val[val.length - 1].k; tipo = val[val.length - 1].c === 'd' ? 'desconto' : 'provento';
+        if (money.length > 1 && !ref && !referencia && val.length > 1) referencia = val[0].k.s;
+      } else {
+        if (money.length > 1) referencia = referencia || money[0].s;
+        tipo = ehDescontoPorNome(descricao) ? 'desconto' : 'provento';
+      }
+      const valor = Math.abs(parseNum(valorTok.s));
+      if (!(valor > 0)) continue;
+      itens.push({ codigo, descricao, referencia, valor, tipo, grupo: grupoHolerite(descricao, tipo) });
+    }
+    // FGTS do mês: valor na linha de baixo, na mesma coluna do rótulo
+    let fgts = null;
+    for (let i = 0; i < toks.length && fgts == null; i++) {
+      const lab = toks[i].findIndex((k, j, a) => /^fgts$/i.test(k.s) && a[j + 1] && /^do$/i.test(a[j + 1].s) && a[j + 2] && /^m[êe]s:?$/i.test(a[j + 2].s));
+      if (lab < 0) continue;
+      const cx = toks[i][lab + 1].cx;
+      const same = toks[i].slice(lab + 3).find(k => MONEY.test(k.s));
+      if (same) { fgts = parseNum(same.s); break; }
+      for (let j = i + 1; j < Math.min(i + 3, toks.length); j++) {
+        const m = toks[j].filter(k => MONEY.test(k.s)).sort((a, b) => Math.abs(a.cx - cx) - Math.abs(b.cx - cx))[0];
+        if (m && Math.abs(m.cx - cx) < 80) { fgts = parseNum(m.s); break; }
+      }
+    }
+    const somaP = itens.filter(i => i.tipo === 'provento').reduce((s, i) => s + i.valor, 0);
+    const somaD = itens.filter(i => i.tipo === 'desconto').reduce((s, i) => s + i.valor, 0);
+    const t = text.toLowerCase();
+    const tipoHol = /13[ºo°]?\s*sal|d[eé]cimo\s+terceiro|13º/.test(t) && !/mensal/.test(t) ? '13º salário' : /recibo\s+de\s+f[eé]rias|aviso\s+de\s+f[eé]rias/.test(t) ? 'Férias' : /adiantamento\s+salarial|recibo\s+de\s+adiantamento/.test(t) ? 'Adiantamento' : /\bplr\b|participa[çc][ãa]o\s+nos\s+lucros/.test(t) && itens.length < 4 ? 'PLR' : 'Mensal';
+    return { ...resumo, itens, fgts, tipo: tipoHol,
+      somaProventos: Math.round(somaP * 100) / 100, somaDescontos: Math.round(somaD * 100) / 100,
+      bruto: somaP ? Math.round(somaP * 100) / 100 : resumo.bruto,
+      descontos: itens.length ? Math.round(somaD * 100) / 100 : resumo.descontos,
+      liquidoLido: resumo.liquido,
+      liquido: somaP ? Math.round((somaP - somaD) * 100) / 100 : resumo.liquido,
+      confere: resumo.liquido != null && itens.length ? Math.abs(somaP - somaD - resumo.liquido) < 0.02 : null };
+  }
+
   function parseHolerite(text) {
     const T = text.replace(/\s+/g, ' ');
     const grab = re => { const m = T.match(re); return m ? parseNum(m[m.length - 1]) : null; };
@@ -28,11 +141,10 @@
     let competencia = null;
     const mm = T.toLowerCase().match(/(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s*(?:\/|de|-)?\s*(\d{4})/);
     if (mm) competencia = mm[2] + '-' + pad(MESES.indexOf(mm[1].replace('marco', 'março')) + 1);
-    else { const m2 = T.match(/(?:compet[êe]ncia|refer[êe]ncia|per[íi]odo)[^\d]{0,20}(\d{2})\/(\d{4})/i); if (m2) competencia = m2[2] + '-' + m2[1]; }
-    // candidatos: maiores valores distintos do documento, para tocar e escolher
-    const all = [...new Set((T.match(/\d{1,3}(?:\.\d{3})*,\d{2}/g) || []).map(parseNum))].filter(v => v > 50).sort((a, b) => b - a).slice(0, 8);
-    const empresa = (text.split('\n').map(l => l.trim()).find(l => /ltda|s\.?\/?a\.?\b|eireli|\bme\b|banco|grupo/i.test(l)) || '').slice(0, 60) || null;
-    return { liquido, bruto, descontos, competencia, candidatos: all, empresa };
+    else { const m2 = T.match(/(?:compet[êe]ncia|refer[êe]ncia|per[íi]odo|m[êe]s)[^\d]{0,20}(\d{2})\/(\d{4})/i); if (m2) competencia = m2[2] + '-' + m2[1]; }
+    const candidatos = [...new Set((T.match(/\d{1,3}(?:\.\d{3})*,\d{2}/g) || []).map(parseNum))].filter(v => v > 50).sort((a, b) => b - a).slice(0, 8);
+    const empresa = (text.split('\n').map(l => l.trim()).find(l => /ltda|s\.?\/?a\.?\b|eireli|\bme\b|banco|grupo/i.test(l)) || '').replace(/\s+(cnpj|cpf|inscri).*$/i, '').replace(/\s+\d[\d./-]{10,}.*$/, '').slice(0, 60) || null;
+    return { liquido, bruto, descontos, competencia, candidatos, empresa };
   }
 
   // ---------- FATURA ----------
@@ -151,35 +263,6 @@
     return { res, sobra, estornos };
   }
 
-  // ---------- DIVISÃO DO CASAL ----------
-  // pessoas: [{id,nome},{id,nome}] ; cfg: {divisao, pct}
-  function calcCasal(rows, pessoas, cfg) {
-    const ids = pessoas.map(p => p.id);
-    const z = () => Object.fromEntries(ids.map(i => [i, 0]));
-    const renda = z(), indiv = z(), pagou = z(), entCasal = { v: 0 };
-    let casal = 0;
-    for (const r of rows) {
-      const v = Number(r.valor) || 0;
-      if (r.tipo === 'entrada') { if (r.responsavel === 'casal') entCasal.v += v; else if (r.responsavel in renda) renda[r.responsavel] += v; continue; }
-      if (r.responsavel === 'casal') casal += v; else if (r.responsavel in indiv) indiv[r.responsavel] += v;
-      if (r.pagou in pagou) pagou[r.pagou] += v;
-    }
-    let share = {};
-    const totRenda = ids.reduce((s, i) => s + renda[i], 0);
-    if (cfg.divisao === 'proporcional' && totRenda > 0) ids.forEach(i => share[i] = renda[i] / totRenda);
-    else if (cfg.divisao === 'personalizado' && isFinite(cfg.pct)) { share[ids[0]] = Math.min(100, Math.max(0, cfg.pct)) / 100; share[ids[1]] = 1 - share[ids[0]]; }
-    else ids.forEach(i => share[i] = 1 / ids.length);
-    const out = {};
-    ids.forEach(i => {
-      const parte = casal * share[i], ent = renda[i] + entCasal.v * share[i], gasto = indiv[i] + parte;
-      out[i] = { renda: ent, individual: indiv[i], parteCasal: parte, gasto, sobra: ent - gasto, pagou: pagou[i], saldoAcerto: pagou[i] - gasto, share: share[i] };
-    });
-    // quem deve para quem (positivo = tem a receber)
-    const [a, b] = ids;
-    const acerto = Math.round(out[a].saldoAcerto * 100) / 100;
-    return { pessoas: out, casal, share, acerto: acerto > 0.009 ? { deve: b, recebe: a, valor: acerto } : acerto < -0.009 ? { deve: a, recebe: b, valor: -acerto } : null, proporcionalSemRenda: cfg.divisao === 'proporcional' && totRenda === 0 };
-  }
-
-  const api = { parseNum, parseHolerite, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, calcCasal, normDate, parcelaDe, dayDiff };
+  const api = { parseNum, parseHolerite, parseHoleriteDetalhado, grupoHolerite, parseFatura, parseCSV, parseOFX, parseFaturaTexto, matchFatura, normDate, parcelaDe, dayDiff };
   if (typeof module !== 'undefined') module.exports = api; else root.Parsers = api;
 })(this);

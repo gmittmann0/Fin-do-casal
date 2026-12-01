@@ -4,6 +4,7 @@ const C = window.APP_CONFIG, X = window.Parsers;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = n => (Number(n) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const kbrl = n => { n = Number(n) || 0; return n >= 1000 ? (n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + 'k' : Math.round(n).toString(); };
 const pad = n => String(n).padStart(2, '0');
 const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const today = () => iso(new Date());
@@ -11,16 +12,21 @@ const addMonths = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d
 const shiftDate = (s, k) => { const [y, m, d] = s.split('-').map(Number); const last = new Date(y, m + k, 0).getDate(); return iso(new Date(y, m - 1 + k, Math.min(d, last))); };
 const addDays = (s, k) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + k); return iso(d); };
 const br = s => s.split('-').reverse().join('/');
+const mesNome = (ym, opt) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('pt-BR', opt || { month: 'long' }); };
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const ls = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-const FORMAS = { credito: 'Crédito', debito: 'Débito', pix: 'Pix', dinheiro: 'Dinheiro' };
-const DEF = { divisao: 'igual', pct: 50, cartoes: ['Nubank Carol', 'Safra Carol', 'Cartão Gustavo'],
+const FORMAS = { credito: 'Cartão', debito: 'Débito/conta', pix: 'Pix', dinheiro: 'Dinheiro' };
+const GRUPOS_D = ['Imposto', 'Saúde', 'Previdência', 'Benefícios', 'Empréstimo', 'Adiantamento', 'Sindicato', 'Faltas', 'Outros descontos'];
+const GRUPOS_P = ['Salário', 'Variável', 'Horas extras', 'Férias', '13º', 'Outros proventos'];
+const TIPOS_HOL = ['Mensal', '13º salário', 'Férias', 'Adiantamento', 'PLR'];
+const DEF = { cartoes: ['Nubank Carol', 'Safra Carol', 'Cartão Gustavo'],
   catS: ['Mercado', 'Aluguel', 'Contas da casa', 'Restaurante', 'Delivery', 'Transporte', 'Saúde', 'Lazer', 'Assinaturas', 'Roupas', 'Presentes', 'Educação', 'Outros'],
   catE: ['Salário', 'Extra', 'Reembolso', 'Rendimentos'] };
 const PES = (C && C.pessoas) || [];
 const nome = id => id === 'casal' ? 'Casal' : (PES.find(p => p.id === id)?.nome || id || '—');
 
-let sb = null, me = null, cfg = { ...DEF }, mes = today().slice(0, 7), rows = [], fixas = [], started = false;
-let tipo = 'saida', forma = ls.get('forma', 'credito'), cat = '', resp = null, editId = null, editRow = null;
+let sb = null, me = null, cfg = { ...DEF }, mes = today().slice(0, 7), rows = [], rows6 = [], hols = [], fixas = [], lastBy = {}, started = false;
+let tipo = 'saida', forma = ls.get('forma', 'credito'), cat = '', editId = null, hEdit = null;
 
 /* ---------- utilidades de tela ---------- */
 const status = t => { $('status').textContent = t || ''; };
@@ -32,9 +38,18 @@ function toast(msg, undo) {
 }
 const opts = (arr, sel, first) => (first ? `<option value="">${esc(first)}</option>` : '') + arr.map(v => { const [val, lab] = Array.isArray(v) ? v : [v, v]; return `<option value="${esc(val)}"${val === sel ? ' selected' : ''}>${esc(lab)}</option>`; }).join('');
 const pessoasOpts = sel => opts(PES.map(p => [p.id, p.nome]), sel);
-const respOpts = sel => opts([...PES.map(p => [p.id, p.nome]), ['casal', 'Casal']], sel);
+const quemOpts = sel => opts([...PES.map(p => [p.id, p.nome]), ['casal', 'Casal (os dois)']], sel);
 const monthRange = ym => [ym + '-01', addMonths(ym, 1) + '-01'];
 const fail = (e, what) => { console.error(e); toast(`Não deu para ${what}: ${e?.message || e}`); };
+function quando(ts) {
+  const d = new Date(ts), diff = (Date.now() - d) / 60000, hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (diff < 1) return 'agora mesmo';
+  if (diff < 60) return `há ${Math.round(diff)} min`;
+  if (diff < 60 * 12) return `há ${Math.round(diff / 60)} h`;
+  if (iso(d) === today()) return 'hoje às ' + hm;
+  if (iso(d) === addDays(today(), -1)) return 'ontem às ' + hm;
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + hm;
+}
 
 /* ---------- login ---------- */
 function showLogin(msg) {
@@ -58,11 +73,11 @@ $('logout').onclick = async () => { await sb.auth.signOut(); me = null; showLogi
 async function setUser(user) {
   me = PES.find(p => p.email.toLowerCase() === String(user.email || '').toLowerCase());
   if (!me) { await sb.auth.signOut(); return showLogin('Esse usuário não está no config.js.'); }
-  resp = me.id;
   $('login').hidden = true; $('app').hidden = false; $('whoName').textContent = 'Olá, ' + me.nome;
+  $('fQuem').innerHTML = ''; editId = null; $('hOut').innerHTML = ''; hEdit = null;
   route(); renderForm(); render();
-  await Promise.all([loadCfg(), loadFixas(), loadMonth()]);
-  if (!started) { started = true; subscribe(); }
+  await Promise.all([loadCfg(), loadFixas(), loadMonth(), loadActivity(), loadDash()]);
+  if (!started) { started = true; subscribe(); setInterval(renderActivity, 60000); }
 }
 
 /* ---------- dados ---------- */
@@ -84,10 +99,42 @@ async function loadMonth() {
   if (error) return status('Erro ao ler lançamentos: ' + error.message);
   status(''); rows = (data || []).map(r => ({ ...r, valor: Number(r.valor) })); render();
 }
+async function loadActivity() {
+  const res = await Promise.all(PES.map(p => sb.from('lancamentos').select('*').eq('lancado_por', p.id).order('criado_em', { ascending: false }).limit(1)));
+  lastBy = {}; PES.forEach((p, i) => { const r = res[i].data?.[0]; if (r) lastBy[p.id] = { ...r, valor: Number(r.valor) }; });
+  renderActivity();
+}
+let dashLoading = 0;
+async function loadDash() {
+  const my = ++dashLoading, ano = mes.slice(0, 4);
+  const [l, h] = await Promise.all([
+    sb.from('lancamentos').select('tipo,valor,data,forma').gte('data', addMonths(mes, -5) + '-01').lt('data', addMonths(mes, 1) + '-01'),
+    sb.from('holerites').select('*').gte('competencia', ano + '-01').lte('competencia', ano + '-12').order('competencia', { ascending: false })
+  ]);
+  if (my !== dashLoading) return;
+  if (l.error || h.error) return status('Erro ao ler o painel: ' + (l.error || h.error).message);
+  rows6 = (l.data || []).map(r => ({ ...r, valor: Number(r.valor) }));
+  hols = (h.data || []).map(r => ({ ...r, itens: Array.isArray(r.itens) ? r.itens : [] }));
+  renderDash(); renderHolList();
+}
 let deb;
+const refreshAll = () => { clearTimeout(deb); deb = setTimeout(() => { loadMonth(); loadActivity(); loadDash(); }, 400); };
 function subscribe() {
-  sb.channel('lancamentos').on('postgres_changes', { event: '*', schema: 'public', table: 'lancamentos' }, () => { clearTimeout(deb); deb = setTimeout(loadMonth, 400); }).subscribe();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) loadMonth(); });
+  sb.channel('lancamentos').on('postgres_changes', { event: '*', schema: 'public', table: 'lancamentos' }, refreshAll).subscribe();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) refreshAll(); });
+}
+
+/* ---------- última atividade ---------- */
+function renderActivity() {
+  if (!me) return;
+  $('activity').innerHTML = PES.map(p => {
+    const r = lastBy[p.id];
+    if (!r) return `<div><b>${esc(p.nome)}</b>ainda não lançou nada</div>`;
+    const onde = r.tipo === 'entrada' ? '' : r.forma === 'credito' ? ' no ' + (r.cartao || 'cartão') : r.forma === 'debito' ? ' no débito' : r.forma === 'pix' ? ' no Pix' : ' em dinheiro';
+    const acao = r.tipo === 'entrada' ? `lançou entrada de ${brl(r.valor)}` : `gastou ${brl(r.valor)}${onde}`;
+    const fresh = Date.now() - new Date(r.criado_em) < 864e5;
+    return `<div class="${fresh ? 'fresh' : ''}"><b>${esc(p.nome)}</b>${esc(acao)}<br><small>${esc(quando(r.criado_em))} · ${esc(r.descricao)}</small></div>`;
+  }).join('');
 }
 
 /* ---------- formulário de lançamento ---------- */
@@ -96,16 +143,14 @@ function renderForm() {
   const cats = tipo === 'saida' ? cfg.catS : cfg.catE;
   if (!cats.includes(cat)) cat = cats[0] || '';
   $('fCat').innerHTML = cats.map(c => `<button type="button" class="${c === cat ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('');
-  $('fResp').innerHTML = [...PES.map(p => [p.id, p.id === me.id ? p.nome + ' (eu)' : p.nome]), ['casal', 'Casal']].map(([id, lab]) => `<button type="button" data-r="${esc(id)}" class="${id === resp ? 'on' : ''}">${esc(lab)}</button>`).join('');
-  $('respLab').textContent = tipo === 'saida' ? 'De quem é esse gasto' : 'De quem é essa entrada';
   [...$('fTipo').children].forEach(b => b.classList.toggle('on', b.dataset.t === tipo));
   [...$('fForma').children].forEach(b => b.classList.toggle('on', b.dataset.f === forma));
   $('pagRow').hidden = tipo !== 'saida'; $('cardRow').hidden = forma !== 'credito';
-  $('fPagou').closest('label').hidden = tipo !== 'saida';
+  $('quemLab').firstChild.textContent = tipo === 'saida' ? 'Quem gastou' : 'De quem é a entrada';
   const cs = $('fCartao').value || ls.get('cartao', cfg.cartoes[0]); $('fCartao').innerHTML = opts(cfg.cartoes, cs);
   if (!$('fParc').options.length) $('fParc').innerHTML = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i ? (i + 1) + 'x parcelado' : 'À vista'}</option>`).join('');
   $('fParc').disabled = !!editId;
-  $('fPagou').innerHTML = pessoasOpts($('fPagou').value || me.id);
+  $('fQuem').innerHTML = quemOpts($('fQuem').value || me.id);
   if (!$('fData').value) $('fData').value = today();
   $('fSave').textContent = editId ? 'Salvar alteração' : (tipo === 'saida' ? 'Lançar saída' : 'Lançar entrada');
   $('fCancel').hidden = !editId;
@@ -113,21 +158,18 @@ function renderForm() {
 $('fTipo').onclick = e => { const b = e.target.closest('button'); if (b) { tipo = b.dataset.t; renderForm(); } };
 $('fForma').onclick = e => { const b = e.target.closest('button'); if (b) { forma = b.dataset.f; ls.set('forma', forma); renderForm(); } };
 $('fCat').onclick = e => { const b = e.target.closest('button'); if (b) { cat = b.dataset.c; renderForm(); } };
-$('fResp').onclick = e => { const b = e.target.closest('button'); if (b) { resp = b.dataset.r; renderForm(); } };
 $('fCartao').onchange = () => ls.set('cartao', $('fCartao').value);
 $('fCancel').onclick = () => resetForm();
 function resetForm() {
-  editId = null; editRow = null; $('fValor').value = ''; $('fDesc').value = ''; $('fParc').value = '1'; $('fData').value = today();
-  $('fPagou').value = me.id; resp = me.id; renderForm();
+  editId = null; $('fValor').value = ''; $('fDesc').value = ''; $('fParc').value = '1'; $('fData').value = today();
+  $('fQuem').value = me.id; renderForm();
 }
 $('f').onsubmit = async e => {
   e.preventDefault();
   const valor = X.parseNum($('fValor').value);
   if (!(valor > 0)) { $('fValor').focus(); return toast('Digite um valor válido.'); }
-  const data = $('fData').value || today(), desc = $('fDesc').value.trim() || cat;
-  const isS = tipo === 'saida';
-  const base = { tipo, categoria: cat, responsavel: resp, descricao: desc,
-    pagou: isS ? $('fPagou').value : (resp === 'casal' ? me.id : resp),
+  const data = $('fData').value || today(), desc = $('fDesc').value.trim() || cat, isS = tipo === 'saida';
+  const base = { tipo, categoria: cat, quem: $('fQuem').value, descricao: desc,
     forma: isS ? forma : null, cartao: isS && forma === 'credito' ? $('fCartao').value : null };
   const btn = $('fSave'); btn.disabled = true;
   try {
@@ -137,23 +179,22 @@ $('f').onsubmit = async e => {
     } else {
       const n = isS && forma === 'credito' ? Number($('fParc').value) || 1 : 1;
       const cents = Math.round(valor * 100), part = Math.floor(cents / n), grupo = n > 1 ? crypto.randomUUID() : null;
-      const batch = Array.from({ length: n }, (_, k) => ({ ...base,
+      const batch = Array.from({ length: n }, (_, k) => ({ ...base, lancado_por: me.id,
         valor: (k === n - 1 ? cents - part * (n - 1) : part) / 100, data: shiftDate(data, k),
         descricao: n > 1 ? `${desc} (${k + 1}/${n})` : desc, parcela: n > 1 ? `${k + 1}/${n}` : null, grupo, origem: 'manual' }));
       const { error } = await sb.from('lancamentos').insert(batch);
       if (error) throw error;
       toast(n > 1 ? `${brl(valor)} em ${n}x lançado.` : `${brl(valor)} lançado.`);
     }
-    resetForm(); loadMonth();
+    resetForm(); refreshAll();
   } catch (er) { fail(er, 'salvar'); } finally { btn.disabled = false; }
 };
 
 /* ---------- listas ---------- */
+const pgLabel = r => r.tipo === 'saida' ? (r.forma === 'credito' ? (r.cartao || 'Cartão') : FORMAS[r.forma] || '') : '';
 function meta(r) {
-  const pg = r.tipo === 'saida' ? (r.forma === 'credito' ? 'Crédito ' + (r.cartao || '') : FORMAS[r.forma] || '') : '';
-  const quem = r.responsavel === 'casal' ? 'Casal' : nome(r.responsavel);
-  const pagou = r.tipo === 'saida' && r.pagou !== r.responsavel ? 'pagou ' + nome(r.pagou) : '';
-  return [r.categoria, quem, pagou, pg].filter(Boolean).join(' · ');
+  const por = r.lancado_por && r.lancado_por !== r.quem ? 'lançado por ' + nome(r.lancado_por) : '';
+  return [r.categoria, nome(r.quem), pgLabel(r), por].filter(Boolean).join(' · ');
 }
 const li = r => `<li><div class="d" data-e="${esc(r.id)}"><b>${r.conferido ? '<span class="ok">✓</span> ' : ''}${esc(r.descricao)}</b><small>${esc(meta(r))}</small></div><span class="v${r.tipo === 'entrada' ? ' ok' : ''}">${r.tipo === 'entrada' ? '+' : '−'} ${esc(brl(r.valor))}</span><button class="x" data-x="${esc(r.id)}" aria-label="Apagar">×</button></li>`;
 async function onListClick(e) {
@@ -162,96 +203,144 @@ async function onListClick(e) {
     const r = rows.find(o => o.id === x.dataset.x); if (!r) return;
     const { error } = await sb.from('lancamentos').delete().eq('id', r.id);
     if (error) return fail(error, 'apagar');
-    rows = rows.filter(o => o.id !== r.id); render();
-    toast('Apagado.', async () => { const { error: e2 } = await sb.from('lancamentos').insert(r); if (e2) fail(e2, 'desfazer'); else loadMonth(); });
+    rows = rows.filter(o => o.id !== r.id); render(); refreshAll();
+    toast('Apagado.', async () => { const { error: e2 } = await sb.from('lancamentos').insert(r); if (e2) fail(e2, 'desfazer'); else refreshAll(); });
   } else if (ed) {
     const r = rows.find(o => o.id === ed.dataset.e); if (!r) return;
-    editId = r.id; editRow = r; tipo = r.tipo; cat = r.categoria; resp = r.responsavel; if (r.forma) forma = r.forma;
+    editId = r.id; tipo = r.tipo; cat = r.categoria; if (r.forma) forma = r.forma;
     $('fValor').value = String(r.valor).replace('.', ','); $('fDesc').value = r.descricao; $('fData').value = r.data;
-    renderForm(); $('fPagou').value = r.pagou; if (r.cartao) $('fCartao').value = r.cartao;
+    renderForm(); $('fQuem').value = r.quem || me.id; if (r.cartao) $('fCartao').value = r.cartao;
     location.hash = 'lancar'; window.scrollTo({ top: 0 });
   }
 }
 $('recent').onclick = onListClick; $('list').onclick = onListClick;
 
-/* ---------- render geral ---------- */
-function bars(el, entries) {
+/* ---------- render do mês ---------- */
+function bars(el, entries, subs) {
   const max = Math.max(1, ...entries.map(e => e[1]));
-  el.innerHTML = entries.length ? entries.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(brl(v))}</span><em><i style="width:${(v / max * 100).toFixed(1)}%"></i></em></div>`).join('') : '<p class="muted">Nada ainda.</p>';
+  el.innerHTML = entries.length ? entries.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(brl(v))}</span><em><i style="width:${(v / max * 100).toFixed(1)}%"></i></em>${subs && subs[k] ? `<small>${esc(subs[k])}</small>` : ''}</div>`).join('') : '<p class="muted">Nada ainda.</p>';
 }
 const group = (arr, fn) => { const m = {}; arr.forEach(d => { const k = fn(d); m[k] = (m[k] || 0) + d.valor; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+const sum = (arr, f = () => true) => arr.filter(f).reduce((s, r) => s + r.valor, 0);
 
 function render() {
   if (!me) return;
-  const [y, m] = mes.split('-').map(Number);
-  const mesNome = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long' });
-  const ml = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); $('mlabel').textContent = ml.charAt(0).toUpperCase() + ml.slice(1);
-  const ent = rows.filter(r => r.tipo === 'entrada'), sai = rows.filter(r => r.tipo === 'saida');
-  const tin = ent.reduce((s, r) => s + r.valor, 0), tout = sai.reduce((s, r) => s + r.valor, 0), saldo = tin - tout;
-  const cc = X.calcCasal(rows, PES, cfg), mine = cc.pessoas[me.id];
+  $('mlabel').textContent = cap(mesNome(mes, { month: 'long', year: 'numeric' }));
+  const sai = rows.filter(r => r.tipo === 'saida');
+  const tin = sum(rows, r => r.tipo === 'entrada'), tout = sum(sai), saldo = tin - tout;
   $('saldo').textContent = brl(Math.abs(saldo)); $('saldo').classList.toggle('neg', saldo < 0);
-  $('heroLab').textContent = saldo < 0 ? 'Falta no mês — a conta do casal não fecha' : 'Sobra do casal no mês';
-  $('tIn').textContent = brl(tin); $('tOut').textContent = brl(tout);
-  $('tMeLab').textContent = 'Seu gasto (' + me.nome + ')'; $('tMe').textContent = brl(mine?.gasto);
+  $('heroLab').textContent = saldo < 0 ? 'Falta no mês — a conta não fecha' : 'Sobra na conta no mês';
+  $('tIn').textContent = brl(tin); $('tOut').textContent = brl(tout); $('tCard').textContent = brl(sum(sai, r => r.forma === 'credito'));
   const pct = tin ? tout / tin * 100 : (tout ? 100 : 0);
   $('barFill').style.width = Math.min(100, pct) + '%'; $('bar').classList.toggle('over', pct > 100);
 
   const recent = [...rows].sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em))).slice(0, 6);
-  $('recent').innerHTML = recent.length ? recent.map(li).join('') : `<p class="muted">Nada lançado em ${esc(mesNome)} ainda. Comece pelo primeiro gasto do dia.</p>`;
+  $('recent').innerHTML = recent.length ? recent.map(li).join('') : `<p class="muted">Nada lançado em ${esc(mesNome(mes))} ainda.</p>`;
 
   // Mês
-  const fr = $('flResp').value, ff = $('flForma').value;
-  $('flResp').innerHTML = opts([...PES.map(p => [p.id, 'De ' + p.nome]), ['casal', 'Do casal']], fr, 'Todos');
-  $('flForma').innerHTML = opts([['entrada', 'Só entradas'], ...Object.entries(FORMAS), ...cfg.cartoes.map(c => ['c:' + c, 'Crédito ' + c])], ff, 'Todas as formas');
-  const vis = rows.filter(r => (!fr || r.responsavel === fr) && (!ff || (ff === 'entrada' ? r.tipo === 'entrada' : ff.startsWith('c:') ? r.cartao === ff.slice(2) : r.forma === ff)))
+  const fq = $('flQuem').value, ff = $('flForma').value;
+  $('flQuem').innerHTML = opts([...PES.map(p => [p.id, p.nome]), ['casal', 'Casal']], fq, 'Todos');
+  $('flForma').innerHTML = opts([['entrada', 'Só entradas'], ...Object.entries(FORMAS).filter(([k]) => k !== 'credito'), ['cartoes', 'Todos os cartões'], ...cfg.cartoes.map(c => ['c:' + c, c])], ff, 'Todas as formas');
+  const vis = rows.filter(r => (!fq || r.quem === fq) && (!ff || (ff === 'entrada' ? r.tipo === 'entrada' : ff === 'cartoes' ? r.forma === 'credito' : ff.startsWith('c:') ? r.cartao === ff.slice(2) : r.forma === ff)))
     .sort((a, b) => b.data.localeCompare(a.data) || String(b.criado_em).localeCompare(String(a.criado_em)));
   let html = '', last = '';
   vis.forEach(r => {
     if (r.data !== last) { if (last) html += '</ul>'; last = r.data; const [yy, mm, dd] = r.data.split('-').map(Number); html += `<div class="day">${esc(new Date(yy, mm - 1, dd).toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' }))}</div><ul class="lst">`; }
     html += li(r);
   });
-  $('list').innerHTML = vis.length ? html + '</ul>' : '<p class="muted">Nada com esse filtro.</p>';
-  bars($('bCat'), group(sai, r => r.categoria || 'Outros'));
-  bars($('bForma'), group(sai, r => r.forma === 'credito' ? 'Crédito ' + (r.cartao || '') : FORMAS[r.forma] || 'Outro'));
+  const tv = sum(vis, r => r.tipo === 'saida');
+  $('list').innerHTML = vis.length ? (fq || ff ? `<p class="muted">Saídas com esse filtro: <b>${esc(brl(tv))}</b></p>` : '') + html + '</ul>' : '<p class="muted">Nada com esse filtro.</p>';
 
-  // Contas fixas pendentes
   const pend = fixas.filter(f => f.ativa && !rows.some(r => r.fixa_id === f.id));
-  $('fixasBox').innerHTML = pend.length ? `<div class="fixasbox"><span><b>${pend.length} conta${pend.length > 1 ? 's' : ''} fixa${pend.length > 1 ? 's' : ''}</b> ainda não lançada${pend.length > 1 ? 's' : ''} em ${esc(mesNome)} — ${esc(brl(pend.reduce((s, f) => s + Number(f.valor), 0)))}</span><button class="ghost" id="lancFixas">Lançar agora</button></div>` : '';
+  $('fixasBox').innerHTML = pend.length ? `<div class="fixasbox"><span><b>${pend.length} conta${pend.length > 1 ? 's' : ''} fixa${pend.length > 1 ? 's' : ''}</b> ainda não lançada${pend.length > 1 ? 's' : ''} em ${esc(mesNome(mes))} — ${esc(brl(pend.reduce((s, f) => s + Number(f.valor), 0)))}</span><button class="ghost" id="lancFixas">Lançar agora</button></div>` : '';
   const lf = $('lancFixas'); if (lf) lf.onclick = () => lancarFixas(pend, lf);
-
-  renderCasal(cc);
+  renderDash();
 }
 
-/* ---------- Casal ---------- */
-function renderCasal(cc) {
-  const [a, b] = PES, A = cc.pessoas[a.id], B = cc.pessoas[b.id];
-  if (cc.acerto) { $('acertoTit').textContent = `${nome(cc.acerto.deve)} deve ${brl(cc.acerto.valor)} para ${nome(cc.acerto.recebe)}`; }
-  else $('acertoTit').textContent = 'Vocês estão quites este mês';
-  $('acertoSub').textContent = 'Compara quanto cada um pagou com quanto era de cada um (gastos individuais + parte dos gastos do casal).';
-  const row = (lab, f, tot, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${lab}</td><td>${esc(brl(f(A)))}</td><td>${esc(brl(f(B)))}</td><td>${esc(brl(tot))}</td></tr>`;
-  $('pessoasTbl').innerHTML = `<thead><tr><th></th><th>${esc(a.nome)}</th><th>${esc(b.nome)}</th><th>Total</th></tr></thead><tbody>
-    ${row('Entradas', p => p.renda, A.renda + B.renda)}
-    ${row('Gastos individuais', p => p.individual, A.individual + B.individual)}
-    ${row(`Parte do casal (${Math.round(A.share * 100)}% / ${Math.round(B.share * 100)}%)`, p => p.parteCasal, cc.casal)}
-    ${row('Total gasto', p => p.gasto, A.gasto + B.gasto, 'tot')}
-    ${row('Sobra', p => p.sobra, A.sobra + B.sobra)}
-    ${row('Pagou de fato', p => p.pagou, A.pagou + B.pagou)}</tbody>`;
-  const modo = { igual: 'meio a meio', proporcional: 'proporcional à renda do mês', personalizado: `${cfg.pct}% ${a.nome} / ${100 - cfg.pct}% ${b.nome}` }[cfg.divisao] || 'meio a meio';
-  $('divInfo').textContent = 'Gastos do casal divididos ' + modo + (cc.proporcionalSemRenda ? ' — sem entradas lançadas ainda, dividindo meio a meio.' : '.') + ' Mude em Ajustes.';
-  bars($('bCasal'), group(rows.filter(r => r.tipo === 'saida' && r.responsavel === 'casal'), r => r.categoria || 'Outros'));
+/* ---------- Painel ---------- */
+function renderDash() {
+  if (!me) return;
+  const nm = cap(mesNome(mes)), prev = addMonths(mes, -1), prevN = mesNome(prev, { month: 'short' }).replace('.', '');
+  $('dTit').textContent = nm + ' em resumo';
+  const sai = rows.filter(r => r.tipo === 'saida');
+  const pr = rows6.filter(r => r.data.slice(0, 7) === prev);
+  const k = [
+    ['Entradas', sum(rows, r => r.tipo === 'entrada'), sum(pr, r => r.tipo === 'entrada')],
+    ['Saídas', sum(sai), sum(pr, r => r.tipo === 'saida')],
+    ['Sobra', sum(rows, r => r.tipo === 'entrada') - sum(sai), sum(pr, r => r.tipo === 'entrada') - sum(pr, r => r.tipo === 'saida')],
+    ['Nos cartões', sum(sai, r => r.forma === 'credito'), sum(pr, r => r.tipo === 'saida' && r.forma === 'credito')]
+  ];
+  $('kpis').innerHTML = k.map(([l, v, p]) => {
+    const d = v - p, cmp = p ? `${d >= 0 ? '▲' : '▼'} ${brl(Math.abs(d))} vs ${prevN}` : `sem dados de ${prevN}`;
+    return `<div><span>${esc(l)}</span><b class="${l === 'Sobra' && v < 0 ? 'neg' : ''}">${esc(brl(v))}</b><small>${esc(cmp)}</small></div>`;
+  }).join('');
+
+  // cartões
+  const cred = sai.filter(r => r.forma === 'credito'), subs = {};
+  group(cred, r => r.cartao || 'Cartão').forEach(([c]) => {
+    const cs = cred.filter(r => (r.cartao || 'Cartão') === c);
+    const porQ = group(cs, r => nome(r.quem)).map(([q, v]) => `${q} ${brl(v)}`).join(' · ');
+    const conf = cs.filter(r => r.conferido).length;
+    subs[c] = `${cs.length} compra${cs.length > 1 ? 's' : ''} · ${porQ}${conf ? ` · ${conf} conferida${conf > 1 ? 's' : ''}` : ''}`;
+  });
+  bars($('dCards'), group(cred, r => r.cartao || 'Cartão'), subs);
+  bars($('dQuem'), group(sai, r => nome(r.quem)));
+  bars($('dForma'), group(sai, r => FORMAS[r.forma] || 'Outro'));
+  bars($('dCat'), group(sai, r => r.categoria || 'Outros').slice(0, 8));
+  const top = [...sai].sort((a, b) => b.valor - a.valor).slice(0, 5);
+  $('dTop').innerHTML = top.length ? top.map(r => `<li><div class="d"><b>${esc(r.descricao)}</b><small>${esc([br(r.data), nome(r.quem), pgLabel(r)].join(' · '))}</small></div><span class="v">${esc(brl(r.valor))}</span><span></span></li>`).join('') : '<p class="muted">Nada ainda.</p>';
+
+  // 6 meses
+  const ms = Array.from({ length: 6 }, (_, i) => addMonths(mes, i - 5));
+  const agg = ms.map(m => { const r = rows6.filter(x => x.data.slice(0, 7) === m); return [m, sum(r, x => x.tipo === 'entrada'), sum(r, x => x.tipo === 'saida')]; });
+  const mx = Math.max(1, ...agg.flatMap(a => [a[1], a[2]]));
+  $('d6').innerHTML = agg.map(([m, e, s]) => `<div class="${m === mes ? 'cur' : ''}" title="${esc(cap(mesNome(m)))}: entradas ${esc(brl(e))}, saídas ${esc(brl(s))}"><div class="pair"><i style="height:${(e / mx * 100).toFixed(1)}%"></i><i class="s" style="height:${(s / mx * 100).toFixed(1)}%"></i></div><span class="lbl">${esc(mesNome(m, { month: 'short' }).replace('.', ''))}</span></div>`).join('');
+
+  // holerites do mês
+  // holerites da competência do mês; se não houver, o mais recente antes dele (o salário de um mês cai no seguinte)
+  let hComp = mes;
+  if (!hols.some(h => h.competencia === mes)) hComp = hols.map(h => h.competencia).filter(c => c < mes).sort().pop() || mes;
+  const hm = hols.filter(h => h.competencia === hComp);
+  $('hTit').textContent = hComp === mes ? 'Holerites de ' + mesNome(mes) : 'Último holerite: ' + mesNome(hComp);
+  if (!hm.length) $('dHol').innerHTML = `<p class="muted">Nenhum holerite de ${esc(mesNome(mes))} ainda. Importe na aba Importar.</p>`;
+  else {
+    const cols = hm.map(h => ({ h, lab: nome(h.pessoa) + (h.tipo && h.tipo !== 'Mensal' ? ' · ' + h.tipo : '') }));
+    const gD = GRUPOS_D.filter(g => hm.some(h => h.itens.some(i => i.tipo === 'desconto' && i.grupo === g)));
+    const gs = (h, g) => h.itens.filter(i => i.tipo === 'desconto' && i.grupo === g).reduce((s, i) => s + Number(i.valor), 0);
+    const tr = (lab, f, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${esc(lab)}</td>${cols.map(c => `<td>${esc(brl(f(c.h)))}</td>`).join('')}${cols.length > 1 ? `<td>${esc(brl(cols.reduce((s, c) => s + f(c.h), 0)))}</td>` : ''}</tr>`;
+    $('dHol').innerHTML = `<div class="scroll"><table class="tbl"><thead><tr><th></th>${cols.map(c => `<th>${esc(c.lab)}</th>`).join('')}${cols.length > 1 ? '<th>Total</th>' : ''}</tr></thead><tbody>
+      ${tr('Bruto', h => Number(h.bruto))}
+      ${gD.map(g => tr('− ' + g, h => gs(h, g))).join('')}
+      ${tr('Total de descontos', h => Number(h.total_descontos), 'tot')}
+      ${tr('Líquido', h => Number(h.liquido))}
+      ${hm.some(h => h.fgts) ? tr('FGTS depositado', h => Number(h.fgts) || 0) : ''}
+    </tbody></table></div>`;
+  }
+
+  // impostos no ano
+  const ano = mes.slice(0, 4), meses12 = Array.from({ length: 12 }, (_, i) => ano + '-' + pad(i + 1));
+  const imp = h => h.itens.filter(i => i.tipo === 'desconto' && i.grupo === 'Imposto');
+  const porMes = meses12.map(m => [m, hols.filter(h => h.competencia === m).reduce((s, h) => s + imp(h).reduce((a, i) => a + Number(i.valor), 0), 0)]);
+  const mi = Math.max(1, ...porMes.map(p => p[1]));
+  $('impTit').textContent = 'Impostos descontados no holerite em ' + ano;
+  $('dImp').innerHTML = porMes.map(([m, v]) => `<div class="${m === mes ? 'cur' : ''}" title="${esc(cap(mesNome(m)))}: ${esc(brl(v))}"><span class="val">${v ? esc(kbrl(v)) : ''}</span><i style="height:${(v / mi * 85).toFixed(1)}%;${v ? '' : 'min-height:0'}"></i><span class="lbl">${esc(mesNome(m, { month: 'narrow' }))}</span></div>`).join('');
+  const all = hols.flatMap(imp), tot = all.reduce((s, i) => s + Number(i.valor), 0);
+  const inss = all.filter(i => /inss/i.test(i.descricao)).reduce((s, i) => s + Number(i.valor), 0), irrf = tot - inss;
+  const porP = PES.map(p => `${p.nome} ${brl(hols.filter(h => h.pessoa === p.id).flatMap(imp).reduce((s, i) => s + Number(i.valor), 0))}`).join(' · ');
+  $('dImpTot').textContent = tot ? `Total em ${ano}: ${brl(tot)} — INSS ${brl(inss)} · IR e outros ${brl(irrf)}. Por pessoa: ${porP}.` : 'Nenhum holerite importado neste ano ainda.';
 }
 
 /* ---------- Contas fixas ---------- */
 async function lancarFixas(pend, btn) {
   btn.disabled = true;
-  const batch = pend.map(f => { const [y, m] = mes.split('-').map(Number); const d = Math.min(f.dia, new Date(y, m, 0).getDate());
-    return { tipo: 'saida', valor: Number(f.valor), data: `${mes}-${pad(d)}`, descricao: f.descricao, categoria: f.categoria, responsavel: f.responsavel, pagou: f.pagou, forma: f.forma, cartao: f.forma === 'credito' ? f.cartao : null, fixa_id: f.id, origem: 'fixa' }; });
+  const [y, m] = mes.split('-').map(Number);
+  const batch = pend.map(f => ({ tipo: 'saida', valor: Number(f.valor), data: `${mes}-${pad(Math.min(f.dia, new Date(y, m, 0).getDate()))}`, descricao: f.descricao, categoria: f.categoria, quem: 'casal', forma: f.forma, cartao: f.forma === 'credito' ? f.cartao : null, fixa_id: f.id, origem: 'fixa', lancado_por: me.id }));
   const { error } = await sb.from('lancamentos').insert(batch);
   if (error) { btn.disabled = false; return fail(error, 'lançar as fixas'); }
-  toast(batch.length + ' contas fixas lançadas. Ajuste valores que variam (ex.: luz) tocando nelas.'); loadMonth();
+  toast(batch.length + ' contas fixas lançadas. Ajuste valores que variam (ex.: luz) tocando nelas.'); refreshAll();
 }
 function renderFixas() {
-  $('fixasList').innerHTML = fixas.length ? fixas.map(f => `<li><div class="d"><b>${esc(f.descricao)}</b><small>${esc(['dia ' + f.dia, nome(f.responsavel), 'paga ' + nome(f.pagou), f.forma === 'credito' ? 'Crédito ' + (f.cartao || '') : FORMAS[f.forma]].join(' · '))}</small></div><span class="v">${esc(brl(f.valor))}</span><button class="x" data-fx="${esc(f.id)}" aria-label="Remover">×</button></li>`).join('') : '<p class="muted">Nenhuma conta fixa ainda.</p>';
+  $('fixasList').innerHTML = fixas.length ? fixas.map(f => `<li><div class="d"><b>${esc(f.descricao)}</b><small>${esc(['dia ' + f.dia, f.categoria, f.forma === 'credito' ? (f.cartao || 'Cartão') : FORMAS[f.forma]].join(' · '))}</small></div><span class="v">${esc(brl(f.valor))}</span><button class="x" data-fx="${esc(f.id)}" aria-label="Remover">×</button></li>`).join('') : '<p class="muted">Nenhuma conta fixa ainda.</p>';
 }
 $('fixasList').onclick = async e => {
   const b = e.target.closest('[data-fx]'); if (!b) return;
@@ -264,27 +353,23 @@ $('fixaF').onsubmit = async e => {
   e.preventDefault();
   const valor = X.parseNum($('fxValor').value), dia = Number($('fxDia').value);
   if (!(valor > 0) || !(dia >= 1 && dia <= 31)) return toast('Confira valor e dia.');
-  const { error } = await sb.from('fixas').insert({ descricao: $('fxDesc').value.trim(), valor, dia, categoria: $('fxCat').value, responsavel: $('fxResp').value, pagou: $('fxPagou').value, forma: $('fxForma').value, cartao: $('fxForma').value === 'credito' ? $('fxCartao').value : null });
+  const { error } = await sb.from('fixas').insert({ descricao: $('fxDesc').value.trim(), valor, dia, categoria: $('fxCat').value, forma: $('fxForma').value, cartao: $('fxForma').value === 'credito' ? $('fxCartao').value : null });
   if (error) return fail(error, 'salvar a conta fixa');
-  $('fixaF').reset(); renderCfg(); loadFixas(); toast('Conta fixa adicionada.');
+  $('fixaF').reset(); $('fxCartao').hidden = true; renderCfg(); loadFixas(); toast('Conta fixa adicionada.');
 };
 
 /* ---------- Ajustes ---------- */
 const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
 function renderCfg() {
   if (!me) return;
-  $('cDiv').value = cfg.divisao; $('cPct').value = cfg.pct; $('cPctNome').textContent = PES[0]?.nome || '';
-  $('cPctRow').hidden = cfg.divisao !== 'personalizado';
   $('cCartoes').value = cfg.cartoes.join(', '); $('cCatS').value = cfg.catS.join(', '); $('cCatE').value = cfg.catE.join(', ');
-  $('fxCat').innerHTML = opts(cfg.catS, $('fxCat').value || 'Aluguel'); $('fxResp').innerHTML = respOpts($('fxResp').value || 'casal');
-  $('fxPagou').innerHTML = pessoasOpts($('fxPagou').value || me.id); $('fxCartao').innerHTML = opts(cfg.cartoes, $('fxCartao').value);
-  const fc = $('fatCartao').value; $('fatCartao').innerHTML = opts(cfg.cartoes, fc);
+  $('fxCat').innerHTML = opts(cfg.catS, $('fxCat').value || 'Aluguel'); $('fxCartao').innerHTML = opts(cfg.cartoes, $('fxCartao').value);
+  $('fatCartao').innerHTML = opts(cfg.cartoes, $('fatCartao').value);
   if (!$('fatVenc').value) $('fatVenc').value = mes;
 }
-$('cDiv').onchange = () => { $('cPctRow').hidden = $('cDiv').value !== 'personalizado'; };
 $('cfgF').onsubmit = async e => {
   e.preventDefault();
-  const n = { divisao: $('cDiv').value, pct: Number($('cPct').value) || 50, cartoes: list($('cCartoes').value), catS: list($('cCatS').value), catE: list($('cCatE').value) };
+  const n = { cartoes: list($('cCartoes').value), catS: list($('cCatS').value), catE: list($('cCatE').value) };
   if (!n.cartoes.length || !n.catS.length || !n.catE.length) return toast('Preencha cartões e categorias.');
   const { error } = await sb.from('config').upsert({ chave: 'geral', valor: n });
   if (error) return fail(error, 'salvar os ajustes');
@@ -293,7 +378,8 @@ $('cfgF').onsubmit = async e => {
 
 /* ---------- PDF ---------- */
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-async function pdfText(file, pass) {
+// devolve as linhas do PDF com a posição de cada pedaço de texto
+async function pdfLines(file, pass) {
   if (!window.pdfjsLib) throw new Error('o leitor de PDF não carregou');
   let pdf;
   try { pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), password: pass || undefined }).promise; }
@@ -301,38 +387,104 @@ async function pdfText(file, pass) {
   const out = [];
   for (let p = 1; p <= pdf.numPages; p++) {
     const items = (await (await pdf.getPage(p)).getTextContent()).items.filter(i => i.str && i.str.trim())
-      .map(i => ({ x: i.transform[4], y: i.transform[5], s: i.str })).sort((a, b) => b.y - a.y || a.x - b.x);
+      .map(i => ({ x: i.transform[4], y: i.transform[5], w: i.width, s: i.str })).sort((a, b) => b.y - a.y || a.x - b.x);
     let line = [], ly = null;
-    const flush = () => { if (line.length) out.push(line.sort((a, b) => a.x - b.x).map(i => i.s).join(' ').replace(/\s+/g, ' ')); line = []; };
+    const flush = () => { if (line.length) out.push(line.sort((a, b) => a.x - b.x)); line = []; };
     for (const it of items) { if (ly === null || Math.abs(it.y - ly) > 3) { flush(); ly = it.y; } line.push(it); }
     flush();
   }
-  return out.join('\n');
+  return out;
 }
+const linesToText = ls_ => ls_.map(l => l.map(i => i.s).join(' ').replace(/\s+/g, ' ')).join('\n');
 
 /* ---------- Holerite ---------- */
 $('hFile').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-  const out = $('hOut'); out.innerHTML = '<p class="card">Lendo o holerite…</p>';
-  let h = { liquido: null, bruto: null, descontos: null, competencia: null, candidatos: [], empresa: null }, aviso = '';
-  try { const t = await pdfText(file, $('hPass').value); if (t.replace(/\s/g, '').length < 40) aviso = 'Este PDF parece ser uma imagem escaneada; digite o líquido abaixo.'; else h = X.parseHolerite(t); }
-  catch (er) { out.innerHTML = `<p class="card neg">Não consegui abrir: ${esc(er.message || er)}</p>`; return; }
-  if (!aviso && h.liquido == null) aviso = 'Não achei o "líquido" com certeza. Toque no valor certo abaixo ou digite.';
-  out.innerHTML = `<div class="card stackf"><h3 style="margin:0">${esc(h.empresa || 'Holerite')}</h3>
-    ${aviso ? `<p class="status">${esc(aviso)}</p>` : ''}
-    <div class="kv"><div><span>Bruto</span><b>${esc(h.bruto != null ? brl(h.bruto) : '—')}</b></div><div><span>Descontos</span><b>${esc(h.descontos != null ? brl(h.descontos) : '—')}</b></div><div><span>Líquido</span><b>${esc(h.liquido != null ? brl(h.liquido) : '—')}</b></div></div>
-    <label class="sm">Valor a lançar<input id="hVal" inputmode="decimal" value="${esc(h.liquido != null ? String(h.liquido).replace('.', ',') : '')}"></label>
-    ${h.candidatos.length ? `<div class="pick" id="hPick">${h.candidatos.map(v => `<button type="button" data-v="${v}">${esc(brl(v))}</button>`).join('')}</div>` : ''}
-    <div class="g2"><label class="sm">De quem<select id="hQuem">${pessoasOpts(me.id)}</select></label><label class="sm">Mês<input type="month" id="hMes" value="${esc(h.competencia || mes)}"></label></div>
-    <button class="primary" id="hGo">Lançar como entrada</button></div>`;
-  const pk = $('hPick'); if (pk) pk.onclick = ev => { const b = ev.target.closest('button'); if (b) $('hVal').value = String(b.dataset.v).replace('.', ','); };
-  $('hGo').onclick = async () => {
-    const v = X.parseNum($('hVal').value); if (!(v > 0)) return toast('Valor inválido.');
-    const mm = $('hMes').value || mes, q = $('hQuem').value;
-    const { error } = await sb.from('lancamentos').insert({ tipo: 'entrada', valor: v, data: mm + '-05', descricao: 'Salário' + (h.empresa ? ' — ' + h.empresa : ''), categoria: cfg.catE[0] || 'Salário', responsavel: q, pagou: q, conferido: true, origem: 'holerite' });
-    if (error) return fail(error, 'lançar');
-    toast('Salário lançado.'); out.innerHTML = ''; if (mm !== mes) { mes = mm; } loadMonth(); location.hash = 'casal';
-  };
+  $('hOut').innerHTML = '<p class="card">Lendo o holerite…</p>';
+  let h;
+  try {
+    const lines = await pdfLines(file, $('hPass').value);
+    if (linesToText(lines).replace(/\s/g, '').length < 40) throw new Error('este PDF parece ser uma imagem escaneada. Você pode montar as linhas à mão abaixo');
+    h = X.parseHoleriteDetalhado(lines);
+  } catch (er) {
+    h = { itens: [], competencia: null, empresa: null, fgts: null, tipo: 'Mensal', liquidoLido: null, erro: er.message || String(er) };
+  }
+  hEdit = { itens: h.itens.map(i => ({ ...i })), pessoa: me.id, competencia: h.competencia || mes, tipo: h.tipo || 'Mensal', empresa: h.empresa || '', fgts: h.fgts, liquidoLido: h.liquidoLido ?? h.liquido ?? null, erro: h.erro, data: today(), lancar: true };
+  if (!hEdit.itens.length && !h.erro && h.liquido) hEdit.itens.push({ codigo: '', descricao: 'Líquido (não achei as linhas)', referencia: '', valor: h.liquido, tipo: 'provento', grupo: 'Salário' });
+  renderHEdit();
+};
+function hTotals() {
+  const p = hEdit.itens.filter(i => i.tipo === 'provento').reduce((s, i) => s + (Number(i.valor) || 0), 0);
+  const d = hEdit.itens.filter(i => i.tipo === 'desconto').reduce((s, i) => s + (Number(i.valor) || 0), 0);
+  return { p: Math.round(p * 100) / 100, d: Math.round(d * 100) / 100, l: Math.round((p - d) * 100) / 100 };
+}
+function renderHEdit() {
+  const h = hEdit, t = hTotals();
+  const ok = h.liquidoLido != null && Math.abs(t.l - h.liquidoLido) < 0.02;
+  const aviso = h.erro ? `Não consegui ler: ${h.erro}.` : !h.itens.length ? 'Não encontrei as linhas. Adicione à mão.' : h.liquidoLido == null ? 'Não achei o líquido no PDF para conferir — revise as linhas.' : ok ? '' : `As linhas somam ${brl(t.l)}, mas o líquido no PDF é ${brl(h.liquidoLido)}. Confira se alguma linha está faltando ou com o tipo trocado.`;
+  $('hOut').innerHTML = `<div class="card stackf">
+    ${ok ? `<p class="ok"><b>✓ Confere com o líquido do PDF (${esc(brl(h.liquidoLido))}).</b></p>` : aviso ? `<p class="status">${esc(aviso)}</p>` : ''}
+    <div class="g2"><label class="sm">De quem<select id="hPessoa">${pessoasOpts(h.pessoa)}</select></label><label class="sm">Competência<input type="month" id="hComp" value="${esc(h.competencia)}"></label></div>
+    <div class="g2"><label class="sm">Tipo<select id="hTipo">${opts(TIPOS_HOL, h.tipo)}</select></label><label class="sm">Empresa<input id="hEmp" value="${esc(h.empresa)}"></label></div>
+    <table class="hedit"><tbody>${h.itens.map((i, k) => `<tr class="${i.tipo === 'desconto' ? 'desc' : ''}">
+      <td class="d"><input data-k="${k}" data-f="descricao" value="${esc(i.descricao)}" aria-label="Descrição"></td>
+      <td class="g"><select data-k="${k}" data-f="grupo" aria-label="Grupo">${opts(i.tipo === 'desconto' ? GRUPOS_D : GRUPOS_P, i.grupo)}</select></td>
+      <td class="t"><select data-k="${k}" data-f="tipo" aria-label="Tipo">${opts([['provento', '+ Provento'], ['desconto', '− Desconto']], i.tipo)}</select></td>
+      <td class="n"><input data-k="${k}" data-f="valor" inputmode="decimal" value="${esc(String(i.valor).replace('.', ','))}" aria-label="Valor"></td>
+      <td class="xx"><button type="button" class="x" data-del="${k}" aria-label="Remover linha">×</button></td></tr>`).join('')}</tbody></table>
+    <button type="button" class="ghost" id="hAdd">+ Adicionar linha</button>
+    <div class="htot"><div>Proventos<b>${esc(brl(t.p))}</b></div><div>Descontos<b class="neg">${esc(brl(t.d))}</b></div><div>Líquido<b>${esc(brl(t.l))}</b></div></div>
+    <label class="sm">FGTS do mês (opcional — é depósito da empresa, não sai do salário)<input id="hFgts" inputmode="decimal" value="${esc(h.fgts != null ? String(h.fgts).replace('.', ',') : '')}"></label>
+    <label class="sm" style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="hLanc" style="width:22px;min-height:22px;accent-color:var(--red)"${h.lancar ? ' checked' : ''}> Lançar o líquido como entrada na conta</label>
+    <label class="sm" id="hDataRow"${h.lancar ? '' : ' hidden'}>Data em que caiu na conta<input type="date" id="hData" value="${esc(h.data)}"></label>
+    <button class="primary" id="hGo">Salvar holerite</button></div>`;
+  const out = $('hOut');
+  out.querySelectorAll('[data-f]').forEach(el => el.onchange = () => {
+    const it = h.itens[Number(el.dataset.k)], f = el.dataset.f;
+    if (f === 'valor') it.valor = Math.abs(X.parseNum(el.value)) || 0;
+    else it[f] = el.value;
+    if (f === 'tipo') it.grupo = X.grupoHolerite(it.descricao, it.tipo);
+    keepHead(); renderHEdit();
+  });
+  out.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { keepHead(); h.itens.splice(Number(b.dataset.del), 1); renderHEdit(); });
+  $('hAdd').onclick = () => { keepHead(); h.itens.push({ codigo: '', descricao: '', referencia: '', valor: 0, tipo: 'desconto', grupo: 'Outros descontos' }); renderHEdit(); };
+  $('hLanc').onchange = () => { h.lancar = $('hLanc').checked; $('hDataRow').hidden = !h.lancar; };
+  $('hGo').onclick = salvarHolerite;
+}
+function keepHead() {
+  const h = hEdit; if (!$('hPessoa')) return;
+  h.pessoa = $('hPessoa').value; h.competencia = $('hComp').value || mes; h.tipo = $('hTipo').value; h.empresa = $('hEmp').value.trim();
+  const fg = X.parseNum($('hFgts').value); h.fgts = isFinite(fg) ? fg : null; h.lancar = $('hLanc').checked; h.data = $('hData').value || today();
+}
+async function salvarHolerite() {
+  keepHead();
+  const h = hEdit, t = hTotals(), itens = h.itens.filter(i => i.descricao.trim() && i.valor > 0);
+  if (!itens.length || !(t.l > 0)) return toast('Confira as linhas: o líquido precisa ser maior que zero.');
+  const btn = $('hGo'); btn.disabled = true;
+  try {
+    const { data, error } = await sb.from('holerites').insert({ pessoa: h.pessoa, competencia: h.competencia, tipo: h.tipo, empresa: h.empresa || null, bruto: t.p, total_descontos: t.d, liquido: t.l, fgts: h.fgts, itens, lancado_por: me.id }).select('id').single();
+    if (error) throw error;
+    if (h.lancar) {
+      const { error: e2 } = await sb.from('lancamentos').insert({ tipo: 'entrada', valor: t.l, data: h.data, descricao: (h.tipo === 'Mensal' ? 'Salário' : h.tipo) + (h.empresa ? ' — ' + h.empresa : ''), categoria: cfg.catE.includes('Salário') ? 'Salário' : cfg.catE[0], quem: h.pessoa, holerite_id: data.id, conferido: true, origem: 'holerite', lancado_por: me.id });
+      if (e2) throw e2;
+    }
+    toast('Holerite salvo' + (h.lancar ? ' e líquido lançado.' : '.'));
+    hEdit = null; $('hOut').innerHTML = '';
+    if (h.competencia !== mes && !h.lancar) mes = h.competencia;
+    refreshAll(); location.hash = 'painel';
+  } catch (er) { btn.disabled = false; fail(er, 'salvar o holerite'); }
+}
+function renderHolList() {
+  $('holList').innerHTML = hols.length ? hols.map(h => `<li><div class="d"><b>${esc(cap(mesNome(h.competencia, { month: 'long', year: 'numeric' })))} · ${esc(nome(h.pessoa))}${h.tipo && h.tipo !== 'Mensal' ? `<span class="tag">${esc(h.tipo)}</span>` : ''}</b><small>${esc([h.empresa, 'bruto ' + brl(h.bruto), 'descontos ' + brl(h.total_descontos)].filter(Boolean).join(' · '))}</small></div><span class="v">${esc(brl(h.liquido))}</span><button class="x" data-hd="${esc(h.id)}" aria-label="Apagar holerite">×</button></li>`).join('') : '<p class="muted">Nenhum holerite salvo neste ano.</p>';
+}
+$('holList').onclick = async e => {
+  const b = e.target.closest('[data-hd]'); if (!b) return;
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Apagar?'; b.style.width = 'auto'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '×'; b.style.width = ''; } }, 3000); return; }
+  const id = b.dataset.hd;
+  const { error } = await sb.from('lancamentos').delete().eq('holerite_id', id);
+  const { error: e2 } = await sb.from('holerites').delete().eq('id', id);
+  if (error || e2) return fail(error || e2, 'apagar o holerite');
+  toast('Holerite e a entrada ligada a ele foram apagados.'); refreshAll();
 };
 
 /* ---------- Fatura ---------- */
@@ -349,7 +501,7 @@ $('fatFile').onchange = async e => {
   $('fatOut').innerHTML = '<p class="card">Lendo a fatura…</p>';
   try {
     const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
-    let text = isPdf ? await pdfText(file, $('fatPass').value) : await file.text();
+    let text = isPdf ? linesToText(await pdfLines(file, $('fatPass').value)) : await file.text();
     if (!isPdf && /�/.test(text)) text = new TextDecoder('iso-8859-1').decode(await file.arrayBuffer());
     await lerFatura(text, file.name);
   } catch (er) { $('fatOut').innerHTML = `<p class="card neg">Não consegui abrir: ${esc(er.message || er)}</p>`; }
@@ -375,7 +527,7 @@ async function conferir() {
   fat.total = itens.reduce((s, i) => s + i.valor, 0);
   renderFat();
 }
-function donoCartao(card) { return PES.find(p => card.toLowerCase().includes(p.nome.toLowerCase()))?.id || me.id; }
+const donoCartao = card => PES.find(p => card.toLowerCase().includes(p.nome.toLowerCase()))?.id || me.id;
 function renderFat() {
   const { card, res: { res, sobra, estornos }, total } = fat;
   const ok = res.filter(x => x.c), falta = res.filter(x => !x.c), lanc = ok.reduce((s, x) => s + x.c.valor, 0), dif = total - lanc;
@@ -385,18 +537,18 @@ function renderFat() {
     <h3>Na fatura e ninguém lançou (${falta.length})</h3>
     ${falta.length ? `<ul class="lst">${falta.map((x, i) => row(esc(x.it.descricao), br(x.it.data) + (x.it.parcela ? ' · parcela ' + x.it.parcela : ''), x.it.valor, x.novo ? '<span class="ok">✓</span>' : `<button class="ghost" data-add="${i}">Lançar</button>`)).join('')}</ul>${falta.some(x => !x.novo) ? `<p><button class="ghost" id="addAll">Lançar todos</button></p>` : ''}` : '<p class="muted ok">Tudo da fatura estava lançado.</p>'}
     <h3>Lançado, mas não está na fatura (${sobra.length})</h3>
-    ${sobra.length ? `<ul class="lst">${sobra.map(c => row(esc(c.descricao), br(c.data) + ' · ' + nome(c.pagou), c.valor)).join('')}</ul><p class="muted">Pode ser compra que cai na próxima fatura, valor digitado diferente ou cartão errado.</p>` : '<p class="muted">Nenhum.</p>'}
+    ${sobra.length ? `<ul class="lst">${sobra.map(c => row(esc(c.descricao), br(c.data) + ' · ' + nome(c.quem), c.valor)).join('')}</ul><p class="muted">Pode ser compra que cai na próxima fatura, valor digitado diferente ou cartão errado.</p>` : '<p class="muted">Nenhum.</p>'}
     <h3>Batem (${ok.length})</h3>
     ${ok.length ? `<ul class="lst">${ok.map(x => row('<span class="ok">✓</span> ' + esc(x.c.descricao), 'Na fatura: ' + x.it.descricao, x.it.valor)).join('')}</ul>${ok.some(x => !x.c.conferido) ? `<p><button class="primary" id="markOk">Marcar como conferidos</button></p>` : ''}` : ''}
     ${estornos.length ? `<h3>Estornos e créditos</h3><ul class="lst">${estornos.map(x => row(esc(x.descricao), br(x.data), x.valor)).join('')}</ul>` : ''}
   </div>`;
   const dono = donoCartao(card);
   const addRows = async xs => {
-    const batch = xs.map(x => ({ tipo: 'saida', valor: x.it.valor, data: x.it.data, descricao: x.it.descricao, categoria: 'Outros', responsavel: dono, pagou: dono, forma: 'credito', cartao: card, parcela: x.it.parcela || null, conferido: true, origem: 'fatura' }));
+    const batch = xs.map(x => ({ tipo: 'saida', valor: x.it.valor, data: x.it.data, descricao: x.it.descricao, categoria: 'Outros', quem: dono, forma: 'credito', cartao: card, parcela: x.it.parcela || null, conferido: true, origem: 'fatura', lancado_por: me.id }));
     const { error } = await sb.from('lancamentos').insert(batch);
     if (error) return fail(error, 'lançar');
-    xs.forEach(x => x.novo = true); renderFat(); loadMonth();
-    toast(`${xs.length} lançado(s) como "Outros" de ${nome(dono)} — ajuste categoria e dono na aba Mês.`);
+    xs.forEach(x => x.novo = true); renderFat(); refreshAll();
+    toast(`${xs.length} lançado(s) como "Outros" de ${nome(dono)} — ajuste a categoria na aba Mês.`);
   };
   $('fatOut').querySelectorAll('[data-add]').forEach(b => b.onclick = () => { b.disabled = true; addRows([falta[Number(b.dataset.add)]]); });
   const aa = $('addAll'); if (aa) aa.onclick = () => { aa.disabled = true; addRows(falta.filter(x => !x.novo)); };
@@ -404,12 +556,12 @@ function renderFat() {
     mk.disabled = true; const ids = ok.filter(x => !x.c.conferido).map(x => x.c.id);
     const { error } = await sb.from('lancamentos').update({ conferido: true }).in('id', ids);
     if (error) { mk.disabled = false; return fail(error, 'marcar'); }
-    ok.forEach(x => x.c.conferido = true); renderFat(); loadMonth(); toast(ids.length + ' conferidos ✓');
+    ok.forEach(x => x.c.conferido = true); renderFat(); refreshAll(); toast(ids.length + ' conferidos ✓');
   };
 }
 
 /* ---------- navegação ---------- */
-const VIEWS = ['lancar', 'mes', 'casal', 'importar', 'ajustes'];
+const VIEWS = ['lancar', 'painel', 'mes', 'importar', 'ajustes'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'lancar';
   VIEWS.forEach(k => $('v-' + k).classList.toggle('on', k === v));
@@ -417,12 +569,13 @@ function route() {
 }
 $('tabs').onclick = e => { const b = e.target.closest('button'); if (b) location.hash = b.dataset.v; };
 addEventListener('hashchange', route);
-$('flResp').onchange = render; $('flForma').onchange = render;
-$('prev').onclick = () => { mes = addMonths(mes, -1); rows = []; render(); loadMonth(); };
-$('next').onclick = () => { mes = addMonths(mes, 1); rows = []; render(); loadMonth(); };
+$('flQuem').onchange = render; $('flForma').onchange = render;
+const goMonth = k => { mes = addMonths(mes, k); rows = []; render(); loadMonth(); loadDash(); };
+$('prev').onclick = () => goMonth(-1);
+$('next').onclick = () => goMonth(1);
 $('csv').onclick = () => {
-  const head = ['data', 'tipo', 'descricao', 'categoria', 'de_quem', 'pagou', 'forma', 'cartao', 'valor', 'conferido'];
-  const body = [...rows].sort((a, b) => a.data.localeCompare(b.data)).map(r => [r.data, r.tipo, r.descricao, r.categoria, nome(r.responsavel), nome(r.pagou), r.forma, r.cartao, String(r.valor).replace('.', ','), r.conferido ? 'sim' : '']);
+  const head = ['data', 'tipo', 'descricao', 'categoria', 'quem', 'forma', 'cartao', 'valor', 'conferido', 'lancado_por'];
+  const body = [...rows].sort((a, b) => a.data.localeCompare(b.data)).map(r => [r.data, r.tipo, r.descricao, r.categoria, nome(r.quem), FORMAS[r.forma] || '', r.cartao, String(r.valor).replace('.', ','), r.conferido ? 'sim' : '', nome(r.lancado_por)]);
   const csv = [head, ...body].map(r => r.map(c => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(';')).join('\n');
   navigator.clipboard.writeText(csv).then(() => toast('CSV copiado — cole numa planilha.')).catch(() => { const t = $('csvOut'); t.hidden = false; t.value = csv; t.select(); toast('Copie o texto abaixo.'); });
 };

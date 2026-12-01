@@ -23,7 +23,7 @@
       <button class="primary" id="loginBtn">Entrar</button>
       <p class="status" id="loginMsg"></p>
     </form>
-    <p class="muted">Cada um tem o seu código. O app reconhece quem entrou e já lança tudo no nome certo.</p>
+    <p class="muted">Cada um tem o seu código. O app reconhece quem entrou e registra cada lançamento no nome certo.</p>
   </div>
 </section>
 
@@ -35,76 +35,75 @@
     <div class="mnav"><button class="ic" id="prev" aria-label="Mês anterior">‹</button><span id="mlabel"></span><button class="ic" id="next" aria-label="Próximo mês">›</button></div>
   </div>
   <div class="hero">
-    <div class="lab" id="heroLab">Sobra do casal no mês</div>
+    <div class="lab" id="heroLab">Sobra na conta no mês</div>
     <div class="big" id="saldo">R$ 0,00</div>
     <div class="bar" id="bar"><i id="barFill"></i></div>
     <div class="trio">
       <div><span>Entradas</span><b id="tIn">—</b></div>
       <div><span>Saídas</span><b id="tOut">—</b></div>
-      <div><span id="tMeLab">Seu gasto</span><b id="tMe">—</b></div>
+      <div><span>Nos cartões</span><b id="tCard">—</b></div>
     </div>
   </div>
   <p class="status" id="status"></p>
 </header>
 
 <nav id="tabs">
-  <button data-v="lancar">Lançar</button><button data-v="mes">Mês</button><button data-v="casal">Casal</button><button data-v="importar">Importar</button><button data-v="ajustes">Ajustes</button>
+  <button data-v="lancar">Lançar</button><button data-v="painel">Painel</button><button data-v="mes">Mês</button><button data-v="importar">Importar</button><button data-v="ajustes">Ajustes</button>
 </nav>
 
 <main class="band">
   <!-- LANÇAR -->
   <section class="view" id="v-lancar">
+    <div class="activity" id="activity" aria-live="polite"></div>
     <form id="f" autocomplete="off">
       <div class="seg" id="fTipo"><button type="button" data-t="saida" class="on">Saída</button><button type="button" data-t="entrada">Entrada</button></div>
       <label class="valor"><span>R$</span><input id="fValor" inputmode="decimal" placeholder="0,00" aria-label="Valor" required></label>
       <input id="fDesc" placeholder="O que foi? Ex.: mercado, Uber, farmácia" aria-label="Descrição">
       <div class="chips" id="fCat" aria-label="Categoria"></div>
-      <div><span class="lab" id="respLab">De quem é esse gasto</span><div class="seg" id="fResp"></div></div>
       <div id="pagRow" class="stackf">
-        <div class="seg" id="fForma"><button type="button" data-f="credito">Crédito</button><button type="button" data-f="debito">Débito</button><button type="button" data-f="pix">Pix</button><button type="button" data-f="dinheiro">Dinheiro</button></div>
+        <div class="seg" id="fForma"><button type="button" data-f="credito">Cartão</button><button type="button" data-f="debito">Débito/conta</button><button type="button" data-f="pix">Pix</button><button type="button" data-f="dinheiro">Dinheiro</button></div>
         <div class="g2" id="cardRow"><select id="fCartao" aria-label="Cartão"></select><select id="fParc" aria-label="Parcelas"></select></div>
       </div>
       <div class="g2">
-        <label class="sm">Quem pagou<select id="fPagou"></select></label>
+        <label class="sm" id="quemLab">Quem gastou<select id="fQuem"></select></label>
         <label class="sm">Data<input type="date" id="fData"></label>
       </div>
       <button class="primary" id="fSave">Lançar</button>
       <button type="button" class="ghost" id="fCancel" hidden>Cancelar edição</button>
     </form>
     <div class="card narrow">
-      <h3>Últimos lançamentos</h3>
+      <h3>Últimos lançamentos do mês</h3>
       <ul class="lst" id="recent"></ul>
+    </div>
+  </section>
+
+  <!-- PAINEL -->
+  <section class="view" id="v-painel">
+    <h2 id="dTit">Resumo do mês</h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="dgrid">
+      <div class="panel wide"><h3>Gasto por cartão</h3><div class="brk" id="dCards"></div></div>
+      <div class="panel"><h3>Quem gastou</h3><div class="brk" id="dQuem"></div></div>
+      <div class="panel"><h3>Por forma de pagamento</h3><div class="brk" id="dForma"></div></div>
+      <div class="panel wide"><h3>Últimos 6 meses</h3><div class="cols6" id="d6"></div><p class="legend"><i class="k1"></i>Entradas <i class="k2"></i>Saídas</p></div>
+      <div class="panel"><h3>Por categoria</h3><div class="brk" id="dCat"></div></div>
+      <div class="panel"><h3>Maiores gastos do mês</h3><ul class="lst" id="dTop"></ul></div>
+      <div class="panel wide"><h3 id="hTit">Holerites do mês</h3><div id="dHol"></div></div>
+      <div class="panel wide"><h3 id="impTit">Impostos pagos no ano</h3><div class="cols12" id="dImp"></div><p class="muted" id="dImpTot"></p></div>
     </div>
   </section>
 
   <!-- MÊS -->
   <section class="view" id="v-mes">
     <div id="fixasBox"></div>
-    <div class="cols">
-      <div>
-        <h2>Tudo do mês</h2>
-        <div class="filters">
-          <select id="flResp" aria-label="Filtrar por pessoa"></select>
-          <select id="flForma" aria-label="Filtrar por forma"></select>
-          <button class="ghost" id="csv">Copiar CSV</button>
-        </div>
-        <div id="list"></div>
-        <textarea id="csvOut" hidden readonly aria-label="CSV"></textarea>
-      </div>
-      <div>
-        <h3>Por categoria</h3><div class="brk" id="bCat"></div>
-        <h3>Por forma de pagamento</h3><div class="brk" id="bForma"></div>
-      </div>
+    <h2>Tudo do mês</h2>
+    <div class="filters">
+      <select id="flQuem" aria-label="Filtrar por pessoa"></select>
+      <select id="flForma" aria-label="Filtrar por forma"></select>
+      <button class="ghost" id="csv">Copiar CSV</button>
     </div>
-  </section>
-
-  <!-- CASAL -->
-  <section class="view" id="v-casal">
-    <h2 id="acertoTit">Acerto do mês</h2>
-    <p class="muted" id="acertoSub"></p>
-    <div class="scroll"><table class="tbl" id="pessoasTbl"></table></div>
-    <p class="muted" id="divInfo"></p>
-    <h3>Gastos do casal por categoria</h3><div class="brk narrow" id="bCasal"></div>
+    <div id="list" class="narrow"></div>
+    <textarea id="csvOut" hidden readonly aria-label="CSV"></textarea>
   </section>
 
   <!-- IMPORTAR -->
@@ -112,12 +111,14 @@
     <div class="cols">
       <div>
         <h2>Holerite</h2>
-        <p class="muted">Envie o PDF da folha. O app procura o valor líquido e a competência; você confere e lança como entrada.</p>
+        <p class="muted">Envie o PDF da folha. O app lê todas as linhas (salário, comissões, INSS, IRRF, plano de saúde, vale…). Você confere, corrige se precisar e salva. O líquido pode entrar como entrada da conta.</p>
         <div class="stackf">
           <label class="drop"><input type="file" id="hFile" accept="application/pdf">Escolher PDF do holerite</label>
           <input type="password" id="hPass" placeholder="Senha do PDF, se tiver" aria-label="Senha do PDF do holerite">
         </div>
         <div id="hOut"></div>
+        <h3>Holerites salvos no ano</h3>
+        <ul class="lst" id="holList"></ul>
       </div>
       <div>
         <h2>Fatura do cartão</h2>
@@ -138,25 +139,21 @@
     <div class="cols">
       <div>
         <h2>Contas fixas</h2>
-        <p class="muted">Aluguel, luz, internet… Uma vez por mês, na aba Mês, um toque lança todas. Se o valor variar (luz), edite depois.</p>
+        <p class="muted">Saem da conta conjunta: aluguel, luz, internet… No começo do mês, um toque na aba Mês lança todas. Se o valor variar (luz), edite depois.</p>
         <ul class="lst" id="fixasList"></ul>
         <form id="fixaF" class="card">
           <h3>Nova conta fixa</h3>
           <input id="fxDesc" placeholder="Descrição (ex.: Aluguel)" required>
           <div class="g2"><input id="fxValor" inputmode="decimal" placeholder="Valor" required><input id="fxDia" type="number" min="1" max="31" placeholder="Dia do mês" required></div>
-          <div class="g2"><select id="fxCat" aria-label="Categoria"></select><select id="fxResp" aria-label="De quem"></select></div>
-          <div class="g2"><select id="fxPagou" aria-label="Quem paga"></select><select id="fxForma" aria-label="Forma"><option value="pix">Pix</option><option value="debito">Débito</option><option value="credito">Crédito</option><option value="dinheiro">Dinheiro</option></select></div>
+          <div class="g2"><select id="fxCat" aria-label="Categoria"></select><select id="fxForma" aria-label="Forma"><option value="debito">Débito/conta</option><option value="pix">Pix</option><option value="credito">Cartão</option></select></div>
           <select id="fxCartao" aria-label="Cartão" hidden></select>
           <button class="ghost">Adicionar conta fixa</button>
         </form>
       </div>
       <div>
-        <h2>Divisão e listas</h2>
+        <h2>Cartões e categorias</h2>
         <form id="cfgF" class="stackf">
-          <label class="sm">Como dividir os gastos do casal
-            <select id="cDiv"><option value="igual">Meio a meio</option><option value="proporcional">Proporcional à renda do mês</option><option value="personalizado">Percentual fixo</option></select></label>
-          <label class="sm" id="cPctRow">Parte da <span id="cPctNome"></span> (%)<input id="cPct" type="number" min="0" max="100" step="1"></label>
-          <label class="sm">Cartões de crédito (vírgula entre eles)<input id="cCartoes"></label>
+          <label class="sm">Cartões de crédito (vírgula entre eles; coloque o nome do dono, ex.: Nubank Carol)<input id="cCartoes"></label>
           <label class="sm">Categorias de saída<textarea id="cCatS"></textarea></label>
           <label class="sm">Categorias de entrada<input id="cCatE"></label>
           <button class="primary">Salvar ajustes</button>
